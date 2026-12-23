@@ -1,6 +1,6 @@
 # server: self-hosted RWA platform, Go API and chain integration
 
-Module: `github.com/rwa-platform/server` (Go version in `go.mod`), using [Gin](https://github.com/gin-gonic/gin).
+Module: `github.com/devlab-rwa/rwa-platform-evm/server` (Go version in `go.mod`), using [Gin](https://github.com/gin-gonic/gin).
 
 `cmd/platform` serves the frozen `api/openapi.yaml` API and embedded admin React SPA from one
 binary and port. It includes go-ethereum transaction handling and a reorg-aware indexer for

@@ -3,7 +3,7 @@ package mongodb
 import (
 	"testing"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 func TestPreferSubmittedBeatsEventDerivedRegardlessOfID(t *testing.T) {

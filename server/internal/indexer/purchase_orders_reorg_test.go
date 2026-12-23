@@ -8,11 +8,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/bindings"
-	"github.com/rwa-platform/server/internal/dal/memory"
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/indexer"
-	"github.com/rwa-platform/server/internal/sales"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/indexer"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/sales"
 )
 
 // A forward-priced order is projected from the Vault's own logs through the real indexer,

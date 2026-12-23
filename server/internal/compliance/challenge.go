@@ -16,9 +16,9 @@ import (
 	"github.com/ethereum/go-ethereum/accounts"
 	"github.com/ethereum/go-ethereum/common"
 
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/dal/repository"
-	"github.com/rwa-platform/server/internal/eip712"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/eip712"
 )
 
 // ErrChallengeUsed is returned by Verify for a replayed challenge

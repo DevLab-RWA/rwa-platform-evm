@@ -13,9 +13,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/rwa-platform/signer/internal/canonical"
-	"github.com/rwa-platform/signer/internal/jsonschema"
-	"github.com/rwa-platform/signer/internal/textsafe"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/canonical"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/jsonschema"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/textsafe"
 )
 
 // DisplayField defines a review field covered by profileDigest. Resolving it affects

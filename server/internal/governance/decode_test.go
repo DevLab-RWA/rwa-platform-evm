@@ -6,7 +6,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 )
 
 func pausedLog(t *testing.T, name string, account common.Address) types.Log {

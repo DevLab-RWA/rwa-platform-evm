@@ -5,9 +5,9 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/rwa-platform/signer/internal/canonical"
-	"github.com/rwa-platform/signer/internal/profile"
-	"github.com/rwa-platform/signer/internal/ui"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/canonical"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/profile"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/ui"
 )
 
 // Show normalized amounts: identical raw units represent different quantities at

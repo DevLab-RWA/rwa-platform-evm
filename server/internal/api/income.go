@@ -8,8 +8,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/gin-gonic/gin"
 
-	"github.com/rwa-platform/server/internal/api/dto"
-	"github.com/rwa-platform/server/internal/income"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/income"
 )
 
 // Error codes of the income endpoints

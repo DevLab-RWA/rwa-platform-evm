@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/rwa-platform/server/internal/dal/memory"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
 )
 
 func TestRecordAndRecent(t *testing.T) {

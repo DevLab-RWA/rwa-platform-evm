@@ -12,14 +12,14 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	dto "github.com/prometheus/client_model/go"
 
-	"github.com/rwa-platform/server/internal/api"
-	"github.com/rwa-platform/server/internal/auditlog"
-	"github.com/rwa-platform/server/internal/compliance"
-	"github.com/rwa-platform/server/internal/config"
-	"github.com/rwa-platform/server/internal/dal/memory"
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/dal/repository"
-	"github.com/rwa-platform/server/internal/metrics"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditlog"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/compliance"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/config"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/metrics"
 )
 
 var (

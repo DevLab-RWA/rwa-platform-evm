@@ -7,7 +7,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 )
 
 // Distinct field values and amounts above 2^64 expose swaps and truncation

@@ -7,7 +7,7 @@ package strategy
 import (
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 )
 
 // EventNames lists FixedPriceStrategy events consumed by project security

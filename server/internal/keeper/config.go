@@ -9,8 +9,8 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"gopkg.in/yaml.v3"
 
-	"github.com/rwa-platform/server/internal/blockchain"
-	"github.com/rwa-platform/server/internal/keys"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/keys"
 )
 
 const defaultPollInterval = 30 * time.Second

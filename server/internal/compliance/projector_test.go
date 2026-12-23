@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/rwa-platform/server/internal/dal/memory"
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 func ev(name, account string, block uint64, logIndex uint, extra map[string]any) *models.ChainEvent {

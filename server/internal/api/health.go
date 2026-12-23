@@ -7,7 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/rwa-platform/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
 )
 
 // getHealth serves public GET /healthz: always 200 with chain ID and indexer block,

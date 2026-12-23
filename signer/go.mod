@@ -1,4 +1,4 @@
-module github.com/rwa-platform/signer
+module github.com/devlab-rwa/rwa-platform-evm/signer
 
 go 1.26.11
 

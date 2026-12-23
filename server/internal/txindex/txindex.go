@@ -18,10 +18,10 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/blockchain"
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/dal/repository"
-	"github.com/rwa-platform/server/internal/indexer"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/indexer"
 )
 
 // stackTxKinds ranks events for Kind, From, To and Value. Business/value-bearing events

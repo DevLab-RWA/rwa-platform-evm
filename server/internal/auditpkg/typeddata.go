@@ -3,7 +3,7 @@ package auditpkg
 import (
 	"encoding/hex"
 
-	"github.com/rwa-platform/server/internal/eip712"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/eip712"
 )
 
 // NewMintTypedDataDoc builds the typed-data.json document for a mint

@@ -1,4 +1,4 @@
-module github.com/rwa-platform/server
+module github.com/devlab-rwa/rwa-platform-evm/server
 
 go 1.26.11
 

@@ -26,10 +26,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rwa-platform/server/internal/config"
-	"github.com/rwa-platform/server/internal/dal"
-	"github.com/rwa-platform/server/internal/dal/mongodb"
-	"github.com/rwa-platform/server/internal/indexer"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/config"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/mongodb"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/indexer"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"

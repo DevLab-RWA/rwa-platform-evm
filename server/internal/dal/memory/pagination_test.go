@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // TestPurchaseRepositoryListPageWalksAllRecordsOver200 checks repository sorting and

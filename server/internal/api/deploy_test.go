@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/rwa-platform/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
 )
 
 // TestGetConfigReturnsChainAndFactory covers the public GET /api/v1/config

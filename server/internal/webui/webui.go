@@ -15,7 +15,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/rwa-platform/server/internal/auth"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auth"
 )
 
 //go:embed all:dist

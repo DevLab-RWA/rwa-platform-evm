@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
 )
 
 // ErrOrdersNotConfigured is returned by the order reads when the service has no order repository

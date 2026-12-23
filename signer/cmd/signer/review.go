@@ -9,10 +9,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/rwa-platform/signer/internal/canonical"
-	"github.com/rwa-platform/signer/internal/metadata"
-	"github.com/rwa-platform/signer/internal/profile"
-	"github.com/rwa-platform/signer/internal/ui"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/canonical"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/metadata"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/profile"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/ui"
 )
 
 // normalizedAmount renders smallest units with decimals fractional digits beside the

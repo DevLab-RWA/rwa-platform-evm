@@ -105,6 +105,17 @@ TypeScript in agreement.
 
 Install subrepo dependencies with `make bootstrap`.
 
+### Install the command-line tools
+
+```bash
+go install github.com/devlab-rwa/rwa-platform-evm/signer/cmd/signer@latest
+go install github.com/devlab-rwa/rwa-platform-evm/server/cmd/keeper@latest
+go install github.com/devlab-rwa/rwa-platform-evm/server/cmd/opsctl@latest
+```
+
+Build `platform` from a checkout with `make platform`. The admin console is embedded at build
+time and is not committed, so `go install` would produce a server without it.
+
 ### Dev environment
 
 The local Docker stack runs Anvil (chainId 31337), MongoDB and IPFS on loopback, for development.
@@ -251,7 +262,7 @@ Qualify each chain with [`docs/operator/testnet-qualification.md`](docs/operator
   [redemption ops](docs/operator/redemption-ops.md),
   [testnet qualification](docs/operator/testnet-qualification.md).
 - **Auditor:** [`docs/auditor/auditor-guide.md`](docs/auditor/auditor-guide.md).
-- **Security:** incident response under `docs/security/`.
+- **Security:** [reporting policy](SECURITY.md); incident response under `docs/security/`.
 
 ## Scope
 
@@ -271,4 +282,4 @@ auditor signatures and Transaction Builder batches.
 
 ## License
 
-MIT (see SPDX headers in sources).
+[Apache-2.0](LICENSE).

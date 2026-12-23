@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rwa-platform/server/internal/keys"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/keys"
 )
 
 const validBase = `

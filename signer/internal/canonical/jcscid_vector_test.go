@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rwa-platform/signer/internal/canonical"
-	"github.com/rwa-platform/signer/internal/cid"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/canonical"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/cid"
 )
 
 // jcsCIDVector models shared/vectors/jcs-cid.json, shared with server tests: canonical

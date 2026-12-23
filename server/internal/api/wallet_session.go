@@ -7,10 +7,10 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/gin-gonic/gin"
 
-	"github.com/rwa-platform/server/internal/api/dto"
-	"github.com/rwa-platform/server/internal/auth"
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auth"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
 )
 
 // getMyWalletStatus handles GET /api/v1/me/wallet-status for the X-Wallet-Session

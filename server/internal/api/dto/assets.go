@@ -3,7 +3,7 @@ package dto
 import (
 	"encoding/json"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // StoredProfileResponse mirrors components.schemas.StoredProfile: stored profile JSON

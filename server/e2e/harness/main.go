@@ -40,8 +40,8 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethclient"
 
-	"github.com/rwa-platform/server/internal/auditpkg"
-	"github.com/rwa-platform/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditpkg"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 )
 
 func main() {

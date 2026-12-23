@@ -17,12 +17,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/attestation"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/canonical"
+	rwakeystore "github.com/devlab-rwa/rwa-platform-evm/signer/internal/keystore"
 	gokeystore "github.com/ethereum/go-ethereum/accounts/keystore"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
-	"github.com/rwa-platform/signer/internal/attestation"
-	"github.com/rwa-platform/signer/internal/canonical"
-	rwakeystore "github.com/rwa-platform/signer/internal/keystore"
 )
 
 // findGoBinary locates Go through PATH or the test environment's fallback path

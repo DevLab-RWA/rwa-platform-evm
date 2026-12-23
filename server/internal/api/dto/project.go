@@ -3,7 +3,7 @@ package dto
 import (
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // BootstrapConfigResponse exposes the public chain ID, deployment factory address and

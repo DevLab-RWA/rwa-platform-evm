@@ -11,14 +11,14 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/gin-gonic/gin"
 
-	"github.com/rwa-platform/server/internal/api/dto"
-	"github.com/rwa-platform/server/internal/auth"
-	"github.com/rwa-platform/server/internal/bindings"
-	"github.com/rwa-platform/server/internal/compliance"
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/dal/repository"
-	"github.com/rwa-platform/server/internal/kyc"
-	"github.com/rwa-platform/server/internal/metrics"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auth"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/compliance"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/kyc"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/metrics"
 )
 
 // listWallets serves admin-only wallet/KYC history with repository keyset pagination

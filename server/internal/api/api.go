@@ -9,17 +9,17 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/rwa-platform/server/internal/assets"
-	"github.com/rwa-platform/server/internal/auditlog"
-	"github.com/rwa-platform/server/internal/auth"
-	"github.com/rwa-platform/server/internal/compliance"
-	"github.com/rwa-platform/server/internal/dal/repository"
-	"github.com/rwa-platform/server/internal/income"
-	"github.com/rwa-platform/server/internal/kyc"
-	"github.com/rwa-platform/server/internal/metrics"
-	"github.com/rwa-platform/server/internal/project"
-	"github.com/rwa-platform/server/internal/redemption"
-	"github.com/rwa-platform/server/internal/sales"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/assets"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditlog"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auth"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/compliance"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/income"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/kyc"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/metrics"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/project"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/redemption"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/sales"
 )
 
 // Limit unauthenticated challenge creation per IP independently of the global limiter

@@ -1,7 +1,7 @@
 package dto
 
 import (
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // TransactionResponse exposes transaction identity, status and replacement lineage.

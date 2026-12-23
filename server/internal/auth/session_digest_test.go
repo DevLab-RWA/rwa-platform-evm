@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/memory"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
 )
 
 // TestWalletSessionStoresDigestNotToken checks that session storage contains only the

@@ -4,7 +4,7 @@
 package memory
 
 import (
-	"github.com/rwa-platform/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
 )
 
 // New returns a Repositories value backed entirely by empty in-memory repositories

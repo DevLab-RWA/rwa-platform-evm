@@ -9,8 +9,8 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/rwa-platform/signer/internal/canonical"
-	"github.com/rwa-platform/signer/internal/textsafe"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/canonical"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/textsafe"
 )
 
 var (

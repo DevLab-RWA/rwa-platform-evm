@@ -13,13 +13,13 @@ import (
 	"math/big"
 	"strings"
 
-	"github.com/rwa-platform/server/internal/assets"
-	"github.com/rwa-platform/server/internal/auditlog"
-	"github.com/rwa-platform/server/internal/blockchain"
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/dal/repository"
-	"github.com/rwa-platform/server/internal/indexer"
-	"github.com/rwa-platform/server/internal/ipfs"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/assets"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditlog"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/indexer"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/ipfs"
 )
 
 // blockNumberBig converts a block number to the *big.Int HeaderByNumber takes

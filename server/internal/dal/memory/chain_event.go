@@ -6,7 +6,7 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // --- chain events ---

@@ -13,9 +13,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/gowebpki/jcs"
 
-	"github.com/rwa-platform/server/internal/auditpkg"
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/redemption"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditpkg"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/redemption"
 )
 
 // Errors from building entitlements

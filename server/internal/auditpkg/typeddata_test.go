@@ -12,7 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/santhosh-tekuri/jsonschema/v5"
 
-	"github.com/rwa-platform/server/internal/eip712"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/eip712"
 )
 
 // loadTypedDataSchema compiles shared/schemas/typed-data.schema.json so

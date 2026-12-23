@@ -9,10 +9,10 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	dto "github.com/prometheus/client_model/go"
 
-	"github.com/rwa-platform/server/internal/config"
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/metrics"
-	"github.com/rwa-platform/server/internal/sales"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/config"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/metrics"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/sales"
 )
 
 func gaugeOf(t *testing.T, g prometheus.Gauge) float64 {

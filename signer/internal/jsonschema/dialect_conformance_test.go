@@ -10,7 +10,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/rwa-platform/signer/internal/canonical"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/canonical"
 )
 
 // conformanceCase models shared/vectors/schema-dialect-conformance.json's cases[]

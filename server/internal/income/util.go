@@ -3,7 +3,7 @@ package income
 import (
 	"strconv"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 func uitoa(n uint64) string { return strconv.FormatUint(n, 10) }

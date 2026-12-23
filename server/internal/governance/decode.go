@@ -9,7 +9,7 @@ package governance
 import (
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 )
 
 // EventNames are the generic governance events this package decodes on any

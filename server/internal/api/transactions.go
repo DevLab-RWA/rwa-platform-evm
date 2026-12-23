@@ -5,7 +5,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/rwa-platform/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
 )
 
 // listTransactions serves public server and indexed-wallet transaction history.
