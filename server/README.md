@@ -20,7 +20,7 @@ Shared implementation lives in `internal/`; `cmd/` contains executable entry poi
 | `internal/auth`                                                | Admin wallet login and JWTs, investor `X-Wallet-Session`, idempotency, IP/body limits and shared security headers. See [Security posture](#security-posture).                                                                                                                                                                        |
 | `internal/config`                                              | YAML parsing, defaults and validation; `LoadFromMap` exposes the I/O-free loader for tests. See [Configuration](#configuration-the---config-yaml-file).                                                                                                                                                                              |
 | `internal/dal`                                                 | Storage models with BSON/JSON tags, repository interfaces and the `Repositories` aggregate. `memory` supplies test stores; `mongodb` implements persistence, indexes and atomic operations; `db.go` opens Mongo connections.                                                                                                         |
-| `internal/bindings` | Hand-written ABI encoders/decoders for rwa-v4 and the pinned rwa-v3 and rwa-v2 `deploy` formats (the `ProjectDeployed` event is shared by rwa-v3 and rwa-v4). `cmd/verifyabi` checks them against `contracts/out/` and `internal/bindings/testdata/rwa-v3` and `rwa-v2`. See [Build, test, and verify](#build-test-and-verify). |
+| `internal/bindings` | Hand-written ABI encoders/decoders for rwa-v5 and the pinned rwa-v4, rwa-v3 and rwa-v2 `deploy` formats (rwa-v3 and later share the `ProjectDeployed` event). `cmd/verifyabi` checks them against `contracts/out/` and the pinned ABIs in `internal/bindings/testdata`. See [Build, test, and verify](#build-test-and-verify). |
 | `internal/blockchain`                                          | RPC wrapper, `Signer` interface and `TxManager`: nonce coordination, EIP-1559/legacy fees, submission/replacement and pending, mined, confirmed, reverted and reorged states.                                                                                                                                                        |
 | `internal/indexer`                                             | Stores logs by `(chainId, address, txHash, logIndex)`, checkpoints progress, backfills addresses that join the watch set (after each forward scan, for a bounded time per poll) and rolls back to a common ancestor within its recovery window. Deeper reorgs require operator reconciliation.                                                                                                                                           |
 | `internal/project`                                             | Adopts profile-matching, admin-authorized deployments; checks code presence, enumerated roles, wiring and system allowlisting against signed calldata; projects governance and prices.                                                                                                                                               |
@@ -135,9 +135,9 @@ for request validation and errors.
 
 ## rwa-v3 support
 
-The server verifies and indexes `rwa-v2`, `rwa-v3` and `rwa-v4` deployments using the matching
+The server verifies and indexes `rwa-v2`, `rwa-v3`, `rwa-v4` and `rwa-v5` deployments using the matching
 factory format. Minimum purchase limits, oracle pricing and income distribution require rwa-v3
-or later; rwa-v4 adds forward pricing, described below.
+or later; rwa-v4 adds forward pricing and rwa-v5 scheduled auditor changes, both described below.
 
 `bindings.Factory` decodes `deploy` calldata by selector and `ProjectDeployed` logs by topic0.
 `VerifyDeployment` requires the calldata generation, log layout, log `version` and live
@@ -187,6 +187,18 @@ current strategy. A strategy swap therefore does not produce a purchase/redempti
 split. `CheckConfigDrift` reuses the wiring and parameter checks, accepting minimum-purchase
 changes recorded in `Security`.
 
+## rwa-v5 auditor changes and disclosure URI
+
+- **Deployment.** `bindings.Factory` decodes rwa-v5 `deploy` calldata by selector. Verification
+  compares `SupplyController.auditorChangeDelay()` with it; earlier controllers have no such view
+  and are not asked for it.
+- **Project.** `GET /api/v1/project` serves `auditorChangeDelay` for rwa-v5 projects only.
+  `pendingAuditor` and `pendingAuditorEffectiveAt` come from the latest `AuditorChangeScheduled`
+  that no later `AuditorChangeCancelled` or `AuditorChanged` closed, and `disclosureUri` from the
+  latest `DisclosureURIUpdated`. The server does not fetch or validate the URI.
+- **Alert.** `auditor_change_scheduled` fires on every check while a change is pending, including
+  after its delay has passed, because it stays acceptable.
+
 ## rwa-v4 forward pricing
 
 An rwa-v4 `OraclePriceStrategy` selects the first feed round published at least its dealing
@@ -208,8 +220,8 @@ serves read models. Wallets encode and submit the contract writes.
 - **Redemptions.** An oracle request is stored with `quoteAmount` "0", the strategy, the base
   round and `minQuoteOut` from `RedemptionForwardPriced`; funding emits `RedemptionPriced`,
   which sets `quoteAmount` and `pricedRound`.
-- **Project and inventory.** `Project.forwardPriced` is read from the live strategy for rwa-v4
-  projects only and omitted when the read fails; `Project.oracle.dealingCutoff` is immutable and
+- **Project and inventory.** `Project.forwardPriced` is read from the live strategy for rwa-v4 and
+  later projects only and omitted when the read fails; `Project.oracle.dealingCutoff` is immutable and
   cached with the other oracle parameters. `Inventory.pendingPurchaseQuote` reads
   `Vault.pendingPurchaseQuote()`: a reverted read omits the field; other read errors fail the
   request, so a transport failure does not hide reserved deposits.
@@ -427,7 +439,7 @@ API. It exposes standard Go metrics and:
   the vault and redemption escrow.
 - `rwa_alerts_fired_total{kind}`: redemption and purchase-order findings and `storage_degraded`, `config_drift`,
   `kyc_monitoring_hit`, `holder_cap_reached`, `holder_cap_exceeded`, `sanctions_list_match`,
-  `price_feed_stale`;
+  `price_feed_stale`, `auditor_change_scheduled`;
   persistent conditions count again on later checks.
 - `rwa_storage_up`: last Mongo ping result (0 before checking or in memory mode).
 - `rwa_config_drift`: last successful drift result, 1 for differences and 0 for a match;
@@ -532,7 +544,7 @@ go build ./...
 go vet ./...
 go test ./...              # needs no live Mongo or chain
 go test ./... -race
-go run ./cmd/verifyabi      # ABI drift: rwa-v4 bindings vs contracts/out/ (skips if absent), rwa-v3 and rwa-v2 factories vs the pinned testdata ABIs
+go run ./cmd/verifyabi      # ABI drift: rwa-v5 bindings vs contracts/out/ (skips if absent), rwa-v4 to rwa-v2 factories vs the pinned testdata ABIs
 bash e2e/run_e2e.sh          # end-to-end proof; needs anvil, forge, cast and docker
 ```
 

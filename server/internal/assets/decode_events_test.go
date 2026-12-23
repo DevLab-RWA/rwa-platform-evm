@@ -64,6 +64,16 @@ func TestDecodeLogSupplyEventsMapEveryField(t *testing.T) {
 			types.Log{Topics: []common.Hash{c.EventID("AuditorChanged"), addrTopic(prev), addrTopic(next), addrTopic(caller)}},
 			map[string]any{"previousAuditor": prev.Hex(), "newAuditor": next.Hex(), "caller": caller.Hex()},
 		},
+		{
+			"AuditorChangeScheduled",
+			types.Log{Topics: []common.Hash{c.EventID("AuditorChangeScheduled"), addrTopic(prev), addrTopic(next)}, Data: common.BigToHash(big.NewInt(1_800_000_000)).Bytes()},
+			map[string]any{"current": prev.Hex(), "pending": next.Hex(), "effectiveAt": "1800000000"},
+		},
+		{
+			"AuditorChangeCancelled",
+			types.Log{Topics: []common.Hash{c.EventID("AuditorChangeCancelled"), addrTopic(next)}},
+			map[string]any{"pending": next.Hex()},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.event, func(t *testing.T) {
@@ -88,7 +98,7 @@ func TestDecodeLogSupplyEventsMapEveryField(t *testing.T) {
 
 func TestDecodeLogSupplyEventsRejectTruncatedData(t *testing.T) {
 	c := bindings.NewSupplyController()
-	for _, name := range []string{"Minted", "Burned"} {
+	for _, name := range []string{"Minted", "Burned", "AuditorChangeScheduled"} {
 		log := types.Log{Topics: []common.Hash{c.EventID(name), {}, {}, {}}, Data: []byte{1}}
 		if _, _, err := DecodeLog(log); err == nil {
 			t.Errorf("%s: DecodeLog accepted truncated data", name)

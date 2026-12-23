@@ -1,16 +1,23 @@
-// Builds rwa-v3 and rwa-v4 ProjectConfig from form values, checking per-strategy inputs before sending
+// Builds rwa-v3, rwa-v4 and rwa-v5 ProjectConfig from form values, checking per-strategy inputs before sending
 import { isAddress, zeroAddress, type Address, type Hex } from "viem";
 import { AmountFormatError, toMinimalUnits } from "./format";
-import type { ProjectConfigV3Input, ProjectConfigV4Input } from "./wallet";
+import type {
+  ProjectConfigV3Input,
+  ProjectConfigV4Input,
+  ProjectConfigV5Input,
+} from "./wallet";
 
 /** RWAFactory.version() values the console can encode a deploy for */
-export type FactoryVersion = "rwa-v2" | "rwa-v3" | "rwa-v4";
+export type FactoryVersion = "rwa-v2" | "rwa-v3" | "rwa-v4" | "rwa-v5";
 
 /** Returns the supported factory version, or null for an empty or unknown value */
 export function parseFactoryVersion(
   value: string | undefined,
 ): FactoryVersion | null {
-  return value === "rwa-v2" || value === "rwa-v3" || value === "rwa-v4"
+  return value === "rwa-v2" ||
+    value === "rwa-v3" ||
+    value === "rwa-v4" ||
+    value === "rwa-v5"
     ? value
     : null;
 }
@@ -28,6 +35,11 @@ const MAX_UINT64 = (1n << 64n) - 1n;
 // Timeout bounds in seconds, shared by the redemption and purchase timeouts
 export const MIN_TIMEOUT_SECONDS = 86_400; // 1 day
 export const MAX_TIMEOUT_SECONDS = 31_536_000; // 365 days
+
+// Auditor change delay bounds; RWAFactory enforces the maximum
+export const DEFAULT_AUDITOR_CHANGE_DELAY_SECONDS = 604_800; // 7 days
+export const MAX_AUDITOR_CHANGE_DELAY_SECONDS = 7_776_000; // 90 days
+const LOCAL_CHAIN_ID = 31337;
 
 /** rwa-v3 deploy form values, with amounts and oracle integers kept as input strings */
 export interface DeployValuesV3 {
@@ -318,5 +330,48 @@ export function buildProjectConfigV4(
       dealingCutoff,
       purchaseTimeout: BigInt(v.purchaseTimeout),
     },
+  };
+}
+
+/** rwa-v5 deploy form values: the rwa-v4 values plus the auditor change delay */
+export interface DeployValuesV5 extends DeployValuesV4 {
+  auditorChangeDelay: number;
+}
+
+export type BuildResultV5 =
+  { config: ProjectConfigV5Input } | { error: string };
+
+/**
+ * Explain an invalid auditor change delay, or return null. Zero lets the admin replace the auditor
+ * without notice, so the console sends it only to the local development chain.
+ */
+export function auditorChangeDelayProblem(
+  seconds: number,
+  chainId: number,
+): string | null {
+  if (
+    !Number.isInteger(seconds) ||
+    seconds < 0 ||
+    seconds > MAX_AUDITOR_CHANGE_DELAY_SECONDS
+  ) {
+    return `Auditor change delay must be a whole number of seconds up to ${MAX_AUDITOR_CHANGE_DELAY_SECONDS} (90 days).`;
+  }
+  if (seconds === 0 && chainId !== LOCAL_CHAIN_ID) {
+    return "Auditor change delay must be above 0: with no delay the admin can replace the auditor without notice.";
+  }
+  return null;
+}
+
+/** Builds the rwa-v5 config: everything rwa-v4 checks, plus the auditor change delay */
+export function buildProjectConfigV5(
+  v: DeployValuesV5,
+  ctx: DeployContext & { chainId: number },
+): BuildResultV5 {
+  const base = buildProjectConfigV4(v, ctx);
+  if ("error" in base) return base;
+  const problem = auditorChangeDelayProblem(v.auditorChangeDelay, ctx.chainId);
+  if (problem) return { error: problem };
+  return {
+    config: { ...base.config, auditorChangeDelay: v.auditorChangeDelay },
   };
 }

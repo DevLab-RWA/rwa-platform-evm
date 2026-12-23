@@ -15,7 +15,13 @@ contract SupplyControllerDeployer {
     {
         supplyController = address(
             new SupplyController(
-                token, vault, config.profileDigest, config.auditor, config.admin, config.adminTransferDelay
+                token,
+                vault,
+                config.profileDigest,
+                config.auditor,
+                config.admin,
+                config.adminTransferDelay,
+                config.auditorChangeDelay
             )
         );
     }

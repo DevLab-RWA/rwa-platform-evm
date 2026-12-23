@@ -14,18 +14,31 @@ const (
 	FactoryVersionV2 = "rwa-v2"
 	FactoryVersionV3 = "rwa-v3"
 	FactoryVersionV4 = "rwa-v4"
+	FactoryVersionV5 = "rwa-v5"
 )
 
 // IsV3OrLater reports whether version has the rwa-v3 additions: the income distributor, the
 // minimum purchase and the strategy kind in the deploy config
 func IsV3OrLater(version string) bool {
-	return version == FactoryVersionV3 || version == FactoryVersionV4
+	return version == FactoryVersionV3 || IsV4OrLater(version)
 }
 
-// ProjectDeployedLayout is the ProjectDeployed event layout of version: rwa-v3 and rwa-v4 share
-// one topic0 and field list, so both report FactoryVersionV3
+// IsV4OrLater reports whether version has the rwa-v4 additions: forward pricing, the dealing
+// cut-off and the purchase timeout
+func IsV4OrLater(version string) bool {
+	return version == FactoryVersionV4 || IsV5OrLater(version)
+}
+
+// IsV5OrLater reports whether version has the rwa-v5 additions: scheduled auditor changes and
+// the token's disclosure URI
+func IsV5OrLater(version string) bool {
+	return version == FactoryVersionV5
+}
+
+// ProjectDeployedLayout is the ProjectDeployed event layout of version: rwa-v3 and later share
+// one topic0 and field list, so all report FactoryVersionV3
 func ProjectDeployedLayout(version string) string {
-	if version == FactoryVersionV4 {
+	if IsV4OrLater(version) {
 		return FactoryVersionV3
 	}
 	return version
@@ -40,7 +53,8 @@ const (
 // projectConfigHeadJSON through projectConfigTailJSON are rwa-v2's ProjectConfig components
 // around redemptionTimeout. rwa-v3 adds minPurchaseQuote through sequencerGracePeriod after
 // redemptionPricePerWholeToken and incomeManager after redemptionManager. rwa-v4 adds
-// dealingCutoff before redemptionTimeout and purchaseTimeout after it.
+// dealingCutoff before redemptionTimeout and purchaseTimeout after it. rwa-v5 appends
+// auditorChangeDelay.
 const (
 	projectConfigHeadJSON = `
   {"name":"name","type":"string"},
@@ -78,6 +92,8 @@ const (
 	projectConfigTailJSON = `
   {"name":"treasury","type":"address"},
   {"name":"adminTransferDelay","type":"uint48"}`
+	projectConfigV5AuditorDelayJSON = `,
+  {"name":"auditorChangeDelay","type":"uint48"}`
 )
 
 const projectConfigV2TupleJSON = `{"name":"config","type":"tuple","components":[` +
@@ -87,10 +103,16 @@ const projectConfigV3TupleJSON = `{"name":"config","type":"tuple","components":[
 	projectConfigHeadJSON + projectConfigV3PricingJSON + projectConfigRedemptionTimeoutJSON + projectConfigRolesJSON +
 	projectConfigV3IncomeJSON + projectConfigTailJSON + `]}`
 
-const projectConfigTupleJSON = `{"name":"config","type":"tuple","components":[` +
+const projectConfigV4TupleJSON = `{"name":"config","type":"tuple","components":[` +
 	projectConfigHeadJSON + projectConfigV3PricingJSON + projectConfigV4DealingCutoffJSON +
 	projectConfigRedemptionTimeoutJSON + projectConfigV4PurchaseTimeoutJSON + projectConfigRolesJSON +
 	projectConfigV3IncomeJSON + projectConfigTailJSON + `]}`
+
+const projectConfigTupleJSON = `{"name":"config","type":"tuple","components":[` +
+	projectConfigHeadJSON + projectConfigV3PricingJSON + projectConfigV4DealingCutoffJSON +
+	projectConfigRedemptionTimeoutJSON + projectConfigV4PurchaseTimeoutJSON + projectConfigRolesJSON +
+	projectConfigV3IncomeJSON + projectConfigTailJSON +
+	projectConfigV5AuditorDelayJSON + `]}`
 
 const deploymentV2ComponentsJSON = `
   {"name":"token","type":"address"},
@@ -130,8 +152,17 @@ const factoryABIJSON = `[
     {"name":"version","type":"string","indexed":false}]}
 ]`
 
+// factoryV4ABIJSON preserves the rwa-v4 deploy encoding; its ProjectDeployed event is the
+// rwa-v5 one, which keeps the same topic0. cmd/verifyabi checks it against the compiled ABI in
+// internal/bindings/testdata/rwa-v4.
+const factoryV4ABIJSON = `[
+  {"type":"function","name":"deploy","stateMutability":"nonpayable",
+    "inputs":[` + projectConfigV4TupleJSON + `],"outputs":[` + deploymentTupleJSON + `]},
+  {"type":"function","name":"version","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"string"}]}
+]`
+
 // factoryV3ABIJSON preserves the rwa-v3 deploy encoding; its ProjectDeployed event is the
-// rwa-v4 one, which keeps the same topic0. cmd/verifyabi checks it against the compiled ABI in
+// rwa-v5 one, which keeps the same topic0. cmd/verifyabi checks it against the compiled ABI in
 // internal/bindings/testdata/rwa-v3.
 const factoryV3ABIJSON = `[
   {"type":"function","name":"deploy","stateMutability":"nonpayable",
@@ -150,16 +181,16 @@ const factoryV2ABIJSON = `[
 ]`
 
 // Factory binds IRWAFactory and RWAFactory's extra deployer-address getters.
-// ABI encodes rwa-v4; ABIV3 preserves the rwa-v3 deploy call and ABIV2 the rwa-v2 deploy call
-// and ProjectDeployed event.
-type Factory struct{ ABI, ABIV3, ABIV2 abi.ABI }
+// ABI encodes rwa-v5; ABIV4 and ABIV3 preserve the rwa-v4 and rwa-v3 deploy calls and ABIV2 the
+// rwa-v2 deploy call and ProjectDeployed event.
+type Factory struct{ ABI, ABIV4, ABIV3, ABIV2 abi.ABI }
 
-// NewFactory parses the rwa-v4, rwa-v3 and rwa-v2 RWAFactory ABIs
+// NewFactory parses the RWAFactory ABIs of rwa-v5 back to rwa-v2
 func NewFactory() Factory {
-	return Factory{ABI: mustABI(factoryABIJSON), ABIV3: mustABI(factoryV3ABIJSON), ABIV2: mustABI(factoryV2ABIJSON)}
+	return Factory{ABI: mustABI(factoryABIJSON), ABIV4: mustABI(factoryV4ABIJSON), ABIV3: mustABI(factoryV3ABIJSON), ABIV2: mustABI(factoryV2ABIJSON)}
 }
 
-// ProjectConfig mirrors the rwa-v4 IRWAFactory.ProjectConfig
+// ProjectConfig mirrors the rwa-v5 IRWAFactory.ProjectConfig
 type ProjectConfig struct {
 	Name                         string         `abi:"name"`
 	Symbol                       string         `abi:"symbol"`
@@ -189,9 +220,10 @@ type ProjectConfig struct {
 	IncomeManager                common.Address `abi:"incomeManager"`
 	Treasury                     common.Address `abi:"treasury"`
 	AdminTransferDelay           *big.Int       `abi:"adminTransferDelay"` // uint48, packed/unpacked as *big.Int by go-ethereum
+	AuditorChangeDelay           *big.Int       `abi:"auditorChangeDelay"` // uint48 as above; nil when decoded from an earlier version
 }
 
-// Deployment mirrors the IRWAFactory.Deployment, which rwa-v3 and rwa-v4 share
+// Deployment mirrors the IRWAFactory.Deployment, which rwa-v3 and later share
 type Deployment struct {
 	Token             common.Address `abi:"token"`
 	Compliance        common.Address `abi:"compliance"`
@@ -200,6 +232,39 @@ type Deployment struct {
 	RedemptionEscrow  common.Address `abi:"redemptionEscrow"`
 	Strategy          common.Address `abi:"strategy"`
 	IncomeDistributor common.Address `abi:"incomeDistributor"`
+}
+
+// projectConfigV4 is rwa-v4's ProjectConfig, which lacks the rwa-v5 auditor change delay, for
+// packing and decoding rwa-v4 calldata
+type projectConfigV4 struct {
+	Name                         string         `abi:"name"`
+	Symbol                       string         `abi:"symbol"`
+	Decimals                     uint8          `abi:"decimals"`
+	ProfileDigest                [32]byte       `abi:"profileDigest"`
+	ProjectID                    [32]byte       `abi:"projectId"`
+	QuoteToken                   common.Address `abi:"quoteToken"`
+	PurchasePricePerWholeToken   *big.Int       `abi:"purchasePricePerWholeToken"`
+	RedemptionPricePerWholeToken *big.Int       `abi:"redemptionPricePerWholeToken"`
+	MinPurchaseQuote             *big.Int       `abi:"minPurchaseQuote"`
+	StrategyKind                 uint8          `abi:"strategyKind"`
+	PriceFeed                    common.Address `abi:"priceFeed"`
+	PriceMaxAge                  uint64         `abi:"priceMaxAge"`
+	PurchaseSpreadBps            uint16         `abi:"purchaseSpreadBps"`
+	RedemptionSpreadBps          uint16         `abi:"redemptionSpreadBps"`
+	SequencerUptimeFeed          common.Address `abi:"sequencerUptimeFeed"`
+	SequencerGracePeriod         uint64         `abi:"sequencerGracePeriod"`
+	DealingCutoff                uint64         `abi:"dealingCutoff"`
+	RedemptionTimeout            uint64         `abi:"redemptionTimeout"`
+	PurchaseTimeout              uint64         `abi:"purchaseTimeout"`
+	Admin                        common.Address `abi:"admin"`
+	Auditor                      common.Address `abi:"auditor"`
+	ComplianceOperator           common.Address `abi:"complianceOperator"`
+	Pricer                       common.Address `abi:"pricer"`
+	Treasurer                    common.Address `abi:"treasurer"`
+	RedemptionManager            common.Address `abi:"redemptionManager"`
+	IncomeManager                common.Address `abi:"incomeManager"`
+	Treasury                     common.Address `abi:"treasury"`
+	AdminTransferDelay           *big.Int       `abi:"adminTransferDelay"`
 }
 
 // projectConfigV3 is rwa-v3's ProjectConfig, which lacks the rwa-v4 dealing cut-off and
@@ -255,12 +320,47 @@ type projectConfigV2 struct {
 	AdminTransferDelay           *big.Int       `abi:"adminTransferDelay"`
 }
 
-// PackDeploy builds calldata for the rwa-v4 deploy(ProjectConfig)
+// PackDeploy builds calldata for the rwa-v5 deploy(ProjectConfig)
 func (f Factory) PackDeploy(cfg ProjectConfig) ([]byte, error) {
 	return f.ABI.Pack("deploy", cfg)
 }
 
-// PackDeployV3 builds rwa-v3 fixture calldata, omitting cfg's rwa-v4 fields. The explicit
+// PackDeployV4 builds rwa-v4 fixture calldata, omitting cfg's auditor change delay. The explicit
+// copy avoids go-ethereum rejecting abi tags absent from the tuple.
+func (f Factory) PackDeployV4(cfg ProjectConfig) ([]byte, error) {
+	return f.ABIV4.Pack("deploy", projectConfigV4{
+		Name:                         cfg.Name,
+		Symbol:                       cfg.Symbol,
+		Decimals:                     cfg.Decimals,
+		ProfileDigest:                cfg.ProfileDigest,
+		ProjectID:                    cfg.ProjectID,
+		QuoteToken:                   cfg.QuoteToken,
+		PurchasePricePerWholeToken:   cfg.PurchasePricePerWholeToken,
+		RedemptionPricePerWholeToken: cfg.RedemptionPricePerWholeToken,
+		MinPurchaseQuote:             cfg.MinPurchaseQuote,
+		StrategyKind:                 cfg.StrategyKind,
+		PriceFeed:                    cfg.PriceFeed,
+		PriceMaxAge:                  cfg.PriceMaxAge,
+		PurchaseSpreadBps:            cfg.PurchaseSpreadBps,
+		RedemptionSpreadBps:          cfg.RedemptionSpreadBps,
+		SequencerUptimeFeed:          cfg.SequencerUptimeFeed,
+		SequencerGracePeriod:         cfg.SequencerGracePeriod,
+		DealingCutoff:                cfg.DealingCutoff,
+		RedemptionTimeout:            cfg.RedemptionTimeout,
+		PurchaseTimeout:              cfg.PurchaseTimeout,
+		Admin:                        cfg.Admin,
+		Auditor:                      cfg.Auditor,
+		ComplianceOperator:           cfg.ComplianceOperator,
+		Pricer:                       cfg.Pricer,
+		Treasurer:                    cfg.Treasurer,
+		RedemptionManager:            cfg.RedemptionManager,
+		IncomeManager:                cfg.IncomeManager,
+		Treasury:                     cfg.Treasury,
+		AdminTransferDelay:           cfg.AdminTransferDelay,
+	})
+}
+
+// PackDeployV3 builds rwa-v3 fixture calldata, omitting cfg's later fields. The explicit
 // copy avoids go-ethereum rejecting abi tags absent from the tuple.
 func (f Factory) PackDeployV3(cfg ProjectConfig) ([]byte, error) {
 	return f.ABIV3.Pack("deploy", toProjectConfigV3(cfg))
@@ -323,21 +423,21 @@ func toProjectConfigV3(cfg ProjectConfig) projectConfigV3 {
 
 // DeployCall pairs decoded ProjectConfig with its selector's factory generation.
 // rwa-v2 leaves v3-only fields zero: Fixed strategy and no minimum purchase. rwa-v2 and rwa-v3
-// leave the rwa-v4 DealingCutoff and PurchaseTimeout zero.
+// leave the rwa-v4 DealingCutoff and PurchaseTimeout zero. AuditorChangeDelay is nil before rwa-v5.
 type DeployCall struct {
 	ProjectConfig
-	// Version is FactoryVersionV2, FactoryVersionV3 or FactoryVersionV4
+	// Version is one of the FactoryVersion constants
 	Version string
 }
 
-// UnpackDeployInput decodes the rwa-v4, rwa-v3 or rwa-v2 ProjectConfig by its four-byte
+// UnpackDeployInput decodes the rwa-v5 to rwa-v2 ProjectConfig by its four-byte
 // selector, rejecting wrapped and unrelated calls. The server verifies signed roles, treasury,
 // auditor and prices from calldata because ProjectDeployed omits them.
 func (f Factory) UnpackDeployInput(calldata []byte) (DeployCall, error) {
 	if len(calldata) < 4 {
 		return DeployCall{}, fmt.Errorf("bindings: deploy calldata is %d bytes, too short for a selector", len(calldata))
 	}
-	v4, v3, v2 := f.ABI.Methods["deploy"], f.ABIV3.Methods["deploy"], f.ABIV2.Methods["deploy"]
+	v5, v4, v3, v2 := f.ABI.Methods["deploy"], f.ABIV4.Methods["deploy"], f.ABIV3.Methods["deploy"], f.ABIV2.Methods["deploy"]
 	unpack := func(m abi.Method) (any, error) {
 		args, err := m.Inputs.Unpack(calldata[4:])
 		if err != nil {
@@ -351,13 +451,52 @@ func (f Factory) UnpackDeployInput(calldata []byte) (DeployCall, error) {
 	// abi.ConvertType copies struct fields by position, so each shorter tuple cannot convert
 	// into ProjectConfig directly
 	switch {
+	case bytes.Equal(calldata[:4], v5.ID):
+		arg, err := unpack(v5)
+		if err != nil {
+			return DeployCall{}, err
+		}
+		cfg := abi.ConvertType(arg, new(ProjectConfig)).(*ProjectConfig)
+		return DeployCall{ProjectConfig: *cfg, Version: FactoryVersionV5}, nil
 	case bytes.Equal(calldata[:4], v4.ID):
 		arg, err := unpack(v4)
 		if err != nil {
 			return DeployCall{}, err
 		}
-		cfg := abi.ConvertType(arg, new(ProjectConfig)).(*ProjectConfig)
-		return DeployCall{ProjectConfig: *cfg, Version: FactoryVersionV4}, nil
+		old := abi.ConvertType(arg, new(projectConfigV4)).(*projectConfigV4)
+		return DeployCall{
+			ProjectConfig: ProjectConfig{
+				Name:                         old.Name,
+				Symbol:                       old.Symbol,
+				Decimals:                     old.Decimals,
+				ProfileDigest:                old.ProfileDigest,
+				ProjectID:                    old.ProjectID,
+				QuoteToken:                   old.QuoteToken,
+				PurchasePricePerWholeToken:   old.PurchasePricePerWholeToken,
+				RedemptionPricePerWholeToken: old.RedemptionPricePerWholeToken,
+				MinPurchaseQuote:             old.MinPurchaseQuote,
+				StrategyKind:                 old.StrategyKind,
+				PriceFeed:                    old.PriceFeed,
+				PriceMaxAge:                  old.PriceMaxAge,
+				PurchaseSpreadBps:            old.PurchaseSpreadBps,
+				RedemptionSpreadBps:          old.RedemptionSpreadBps,
+				SequencerUptimeFeed:          old.SequencerUptimeFeed,
+				SequencerGracePeriod:         old.SequencerGracePeriod,
+				DealingCutoff:                old.DealingCutoff,
+				RedemptionTimeout:            old.RedemptionTimeout,
+				PurchaseTimeout:              old.PurchaseTimeout,
+				Admin:                        old.Admin,
+				Auditor:                      old.Auditor,
+				ComplianceOperator:           old.ComplianceOperator,
+				Pricer:                       old.Pricer,
+				Treasurer:                    old.Treasurer,
+				RedemptionManager:            old.RedemptionManager,
+				IncomeManager:                old.IncomeManager,
+				Treasury:                     old.Treasury,
+				AdminTransferDelay:           old.AdminTransferDelay,
+			},
+			Version: FactoryVersionV4,
+		}, nil
 	case bytes.Equal(calldata[:4], v3.ID):
 		arg, err := unpack(v3)
 		if err != nil {

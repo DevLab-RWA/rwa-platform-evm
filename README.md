@@ -251,7 +251,7 @@ dependency scanning, Slither and end-to-end flows. Mythril runs weekly and on de
 `RWAFactory.deploy(ProjectConfig)` atomically deploys the stack through helpers that keep
 runtime code below EIP-170's limit. The console reads the factory address and version from
 `GET /api/v1/config`, encodes the matching `ProjectConfig` and submits the admin wallet's
-transaction. The server supports rwa-v4, rwa-v3 and rwa-v2 deployments. Before accepting
+transaction. The server supports rwa-v5, rwa-v4, rwa-v3 and rwa-v2 deployments. Before accepting
 `ProjectDeployed`, it checks bytecode presence, roles and allowlisting.
 Qualify each chain with [`docs/operator/testnet-qualification.md`](docs/operator/testnet-qualification.md).
 
@@ -273,6 +273,12 @@ Freezes and forced transfers use the admin wallet and appear in Security's admin
 Public `GET /project` names no frozen wallet; `GET /me/wallet-status` shows a holder's own frozen
 amount. The example investor landing screen discloses these powers; an issuer should preserve
 that disclosure in its interface and terms.
+
+The issuer cannot change the auditor without announcing it on chain `auditorChangeDelay` seconds
+in advance. The delay gives notice of a change; it does not stop an admin who waits it out.
+
+The token also exposes `disclosureURI()` for the issuer's public documents. It follows the
+[ERC-8104 draft](https://github.com/ethereum/ERCs/pull/1409), which may change before it is final.
 
 Out of scope: instant/pooled/partial redemption, redemption fees, native-currency purchases,
 multiple quote tokens, Chainlink/PoR/DEX/ERC-3643 integrations, forced burn, upgradeable proxies,

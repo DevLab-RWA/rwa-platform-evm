@@ -90,7 +90,7 @@ func (s *Service) WithVersion(version string) *Service {
 
 // hasV4Views reports whether the Vault and strategies may carry the rwa-v4 views
 func (s *Service) hasV4Views() bool {
-	return s.version == "" || s.version == bindings.FactoryVersionV4
+	return s.version == "" || bindings.IsV4OrLater(s.version)
 }
 
 // strategyAddress reads live Vault.strategy so inventory prices follow the contract

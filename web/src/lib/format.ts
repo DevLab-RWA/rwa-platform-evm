@@ -78,6 +78,24 @@ export function formatUnixSeconds(seconds: number | undefined | null): string {
   return new Date(seconds * 1000).toLocaleString();
 }
 
+/** Formats a duration in seconds with its two largest units, such as "6d 4h" */
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds));
+  const parts = [
+    [Math.floor(s / 86_400), "d"],
+    [Math.floor(s / 3600) % 24, "h"],
+    [Math.floor(s / 60) % 60, "m"],
+    [s % 60, "s"],
+  ] as const;
+  const first = parts.findIndex(([n]) => n > 0);
+  if (first < 0) return "0s";
+  return parts
+    .slice(first, first + 2)
+    .filter(([n]) => n > 0)
+    .map(([n, unit]) => `${n}${unit}`)
+    .join(" ");
+}
+
 export function formatIsoTimestamp(iso: string | undefined | null): string {
   if (!iso) return "-";
   const d = new Date(iso);

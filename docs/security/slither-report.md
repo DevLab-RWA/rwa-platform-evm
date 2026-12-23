@@ -8,6 +8,19 @@ The initial run reported 24 findings. After the three `TestToken` fixes, a rerun
 21, all Low or Informational, meeting CI's High-severity threshold. The table includes the
 fixed findings; the remaining findings are accepted for the reasons below.
 
+The table and the reviews below describe that run. A rerun with the same version and options on
+2026-12-23, covering rwa-v5, reported 41 findings and no High ones, so CI's threshold still holds:
+
+- 10 Medium, all in code that rwa-v5 does not change: `unused-return` (8) for feed and quote
+  fields the contracts do not need, and `uninitialized-local` (2) for `requestRedemption` locals
+  that start at zero.
+- 22 Low: `timestamp` (16), `reentrancy-events` (3), `calls-loop` (2) and `shadowing-local` (1).
+- 9 Informational.
+
+The findings added since the first run have not had the written review that the table's findings
+have. `acceptAuditorChange` compares `block.timestamp` with the acceptance time by design and
+suppresses `timestamp` in the source.
+
 | Detector                | Severity      | Results | Outcome             |
 | ----------------------- | ------------- | ------- | ------------------- |
 | `shadowing-local`       | Low           | 2       | fixed (`TestToken`) |
@@ -145,7 +158,9 @@ expose their assigned authority.
 
 A zero admin-transfer delay off Anvil raises `RefusingZeroAdminTransferDelayOnNonAnvilChain`
 unless `ALLOW_ZERO_ADMIN_TRANSFER_DELAY=true`. `test/unit/DeployScript.t.sol`'s
-`test_deployScripts_anvilKeyFallbackAndAdminDelayGuards` checks both guards.
+`test_deployScripts_anvilKeyFallbackAndAdminDelayGuards` checks both guards. A zero auditor change
+delay off Anvil likewise raises `RefusingZeroAuditorChangeDelayOnNonAnvilChain` unless
+`ALLOW_ZERO_AUDITOR_CHANGE_DELAY=true`.
 
 ## ComplianceRegistry system-address pin
 

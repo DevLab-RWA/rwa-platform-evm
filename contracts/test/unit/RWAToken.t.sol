@@ -23,6 +23,28 @@ contract RWATokenTest is TestBase {
         assertEq(token.supplyController(), address(supplyController));
     }
 
+    function test_disclosureURI_emptyUntilTheAdminSetsIt() public {
+        assertEq(token.disclosureURI(), "");
+        vm.expectEmit(true, true, true, true, address(token));
+        emit RWAToken.DisclosureURIUpdated("ipfs://disclosure-1");
+        vm.prank(admin);
+        token.setDisclosureURI("ipfs://disclosure-1");
+        assertEq(token.disclosureURI(), "ipfs://disclosure-1");
+
+        // An empty string withdraws it, also while paused
+        vm.startPrank(admin);
+        token.pause();
+        token.setDisclosureURI("");
+        vm.stopPrank();
+        assertEq(token.disclosureURI(), "");
+    }
+
+    function test_setDisclosureURI_onlyDefaultAdmin() public {
+        _expectUnauthorized(outsider);
+        vm.prank(outsider);
+        token.setDisclosureURI("ipfs://forged");
+    }
+
     function test_onlySupplyControllerCanMint() public {
         vm.prank(outsider);
         vm.expectRevert(abi.encodeWithSelector(IRWAToken.OnlySupplyController.selector, outsider));

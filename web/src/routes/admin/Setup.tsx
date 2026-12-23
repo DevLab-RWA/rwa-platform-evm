@@ -5,9 +5,13 @@ import { useAsync } from "../../hooks/useAsync";
 import { api, ApiError } from "../../lib/client";
 import type { components } from "../../lib/api-types";
 import {
+  auditorChangeDelayProblem,
   buildProjectConfigV3,
   buildProjectConfigV4,
+  buildProjectConfigV5,
   dealingCutoffProblem,
+  DEFAULT_AUDITOR_CHANGE_DELAY_SECONDS,
+  MAX_AUDITOR_CHANGE_DELAY_SECONDS,
   MAX_TIMEOUT_SECONDS,
   MIN_TIMEOUT_SECONDS,
   parseFactoryVersion,
@@ -30,9 +34,7 @@ import {
   readErc20Decimals,
   sendDeployProject,
   waitForTxReceipt,
-  type ProjectConfigInput,
-  type ProjectConfigV3Input,
-  type ProjectConfigV4Input,
+  type AnyProjectConfigInput,
 } from "../../lib/wallet";
 
 type Project = components["schemas"]["Project"];
@@ -815,7 +817,7 @@ const REQUIRED_ADDRESS_FIELDS = [
   "treasury",
 ] as const;
 
-// The v3 and v4 fields stay at their neutral values on an older factory and are not sent
+// The v3, v4 and v5 fields stay at their neutral values on an older factory and are not sent
 const EMPTY_DEPLOY = {
   name: "",
   symbol: "",
@@ -833,6 +835,7 @@ const EMPTY_DEPLOY = {
   redemptionManager: "",
   treasury: "",
   adminTransferDelay: 172800,
+  auditorChangeDelay: DEFAULT_AUDITOR_CHANGE_DELAY_SECONDS,
   strategyKind: "Fixed" as StrategyChoice,
   minPurchase: "0",
   incomeManager: "",
@@ -884,7 +887,7 @@ function DeployForm({
       <div className="async-state async-state--error" role="alert">
         <p>
           {reported
-            ? `Deployment is blocked: the configured factory reports an unsupported version (${reported}). This console deploys rwa-v2, rwa-v3 and rwa-v4 factories only. Check contract.factory_address in the server config.`
+            ? `Deployment is blocked: the configured factory reports an unsupported version (${reported}). This console deploys rwa-v2 to rwa-v5 factories only. Check contract.factory_address in the server config.`
             : "The server could not read the configured factory's version, so deployment is blocked. Check the chain RPC and contract.factory_address. The server retries after 30 seconds."}
         </p>
         <button
@@ -918,9 +921,10 @@ function DeployFormBody({
   bootstrap: components["schemas"]["BootstrapConfig"];
   onDeployed: () => void;
 }) {
-  // rwa-v4 is a superset of rwa-v3, so the v3 fields show for both
+  // Each version is a superset of the one before, so its fields show for the later ones too
   const v3 = version !== "rwa-v2";
-  const v4 = version === "rwa-v4";
+  const v4 = v3 && version !== "rwa-v3";
+  const v5 = v4 && version !== "rwa-v4";
   const [form, setForm] = useState(EMPTY_DEPLOY);
   const oracle = v3 && form.strategyKind === "Oracle";
   const [confirming, setConfirming] = useState(false);
@@ -959,7 +963,11 @@ function DeployFormBody({
       : cutoffProblem;
   const redemptionTimeoutFraction = !Number.isInteger(form.redemptionTimeout);
   const purchaseTimeoutFraction = !Number.isInteger(form.purchaseTimeout);
+  const auditorDelayError = v5
+    ? auditorChangeDelayProblem(form.auditorChangeDelay, bootstrap.chainId)
+    : null;
   const readyToReview =
+    auditorDelayError === null &&
     Boolean(form.name) &&
     Boolean(form.symbol) &&
     strategyReady &&
@@ -1012,8 +1020,7 @@ function DeployFormBody({
       // Build config locally: keccak256(profile UUID) for projectId, stored profile decimals/digest
       // for identity
       const projectId = keccak256(toBytes(profile.projectId));
-      let projectConfig:
-        ProjectConfigInput | ProjectConfigV3Input | ProjectConfigV4Input;
+      let projectConfig: AnyProjectConfigInput;
       if (v3) {
         const values = {
           name: form.name,
@@ -1047,16 +1054,19 @@ function DeployFormBody({
           projectId,
           quoteDecimals,
         };
-        const built = v4
-          ? buildProjectConfigV4(
-              {
-                ...values,
-                dealingCutoff: form.dealingCutoff,
-                purchaseTimeout: form.purchaseTimeout,
-              },
-              context,
+        const v4Values = {
+          ...values,
+          dealingCutoff: form.dealingCutoff,
+          purchaseTimeout: form.purchaseTimeout,
+        };
+        const built = v5
+          ? buildProjectConfigV5(
+              { ...v4Values, auditorChangeDelay: form.auditorChangeDelay },
+              { ...context, chainId },
             )
-          : buildProjectConfigV3(values, context);
+          : v4
+            ? buildProjectConfigV4(v4Values, context)
+            : buildProjectConfigV3(values, context);
         if ("error" in built) {
           setError(built.error);
           return;
@@ -1525,6 +1535,41 @@ function DeployFormBody({
           onChange={(e) => set("adminTransferDelay", Number(e.target.value))}
         />
       </div>
+      {v5 && (
+        <div className="field">
+          <label htmlFor="auditorChangeDelay">
+            Auditor change delay (seconds)
+          </label>
+          <input
+            id="auditorChangeDelay"
+            type="number"
+            min={0}
+            max={MAX_AUDITOR_CHANGE_DELAY_SECONDS}
+            value={form.auditorChangeDelay}
+            onChange={(e) => set("auditorChangeDelay", Number(e.target.value))}
+            aria-describedby={
+              auditorDelayError
+                ? "auditorChangeDelay-hint auditorChangeDelay-error"
+                : "auditorChangeDelay-hint"
+            }
+            aria-invalid={auditorDelayError ? true : undefined}
+          />
+          <span className="field__hint" id="auditorChangeDelay-hint">
+            How long a new auditor stays announced on chain before it can take
+            over. Permanent after deployment. Up to 90 days (7,776,000s); a lost
+            or stolen auditor key also takes this long to replace.
+          </span>
+          {auditorDelayError && (
+            <span
+              className="async-state--error"
+              id="auditorChangeDelay-error"
+              role="alert"
+            >
+              {auditorDelayError}
+            </span>
+          )}
+        </div>
+      )}
 
       {!confirming && (
         <button
@@ -1607,6 +1652,12 @@ function DeployFormBody({
                     <dd>{form.redemptionTimeout} s</dd>
                   </div>
                 </>
+              )}
+              {v5 && (
+                <div className="tx-preview__row">
+                  <dt>Auditor change delay</dt>
+                  <dd>{form.auditorChangeDelay} s</dd>
+                </div>
               )}
               <div className="tx-preview__row">
                 <dt>Income manager</dt>

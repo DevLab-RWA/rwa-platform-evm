@@ -63,6 +63,10 @@ var stackTxKinds = []struct{ event, kind string }{
 	{"PurchasePriceUpdated", "price_updated"},
 	{"RedemptionPriceUpdated", "price_updated"},
 	{"AuditorChanged", "auditor_changed"},
+	// replacing a scheduled auditor emits AuditorChangeCancelled first; the new schedule ranks above it
+	{"AuditorChangeScheduled", "auditor_change_scheduled"},
+	{"AuditorChangeCancelled", "auditor_change_cancelled"},
+	{"DisclosureURIUpdated", "disclosure_uri_updated"},
 	{"TreasuryChanged", "treasury_changed"},
 	{"StrategyChanged", "strategy_changed"},
 	{"Paused", "paused"},

@@ -804,6 +804,11 @@ func evaluateAlerts(ctx context.Context, cfg config.Config, repos *repository.Re
 			findings = append(findings, alerts.EvaluatePendingPurchaseSLA(orders, cfg.PendingPurchaseSLA, now)...)
 		}
 	}
+	if p, err := repos.Projects.Get(ctx); err == nil {
+		findings = append(findings, alerts.EvaluateScheduledAuditorChange(p, now)...)
+	} else if !errors.Is(err, repository.ErrNotFound) {
+		log.Printf("platform: alert evaluation: loading the project: %v", err)
+	}
 
 	for _, a := range findings {
 		log.Printf("platform: ALERT [%s] %s", a.Kind, a.Message)

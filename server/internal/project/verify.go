@@ -434,9 +434,21 @@ func verifyImmutableConfig(ctx context.Context, client blockchain.Client, p *mod
 			return ok, reason, err
 		}
 	}
-	if p.Version == bindings.FactoryVersionV4 {
+	if bindings.IsV4OrLater(p.Version) {
 		if ok, reason, err := verifyV4Config(ctx, client, p, vault, strategy); err != nil || !ok {
 			return ok, reason, err
+		}
+	}
+	if bindings.IsV5OrLater(p.Version) {
+		got, err := viewUint256(ctx, client, controllerABI, controller, "auditorChangeDelay")
+		if err != nil {
+			return false, "", fmt.Errorf("project: read controller.auditorChangeDelay: %w", err)
+		}
+		if p.AuditorChangeDelay == nil {
+			return false, "project has no stored auditorChangeDelay to verify against", nil
+		}
+		if got.Cmp(big.NewInt(*p.AuditorChangeDelay)) != 0 {
+			return false, fmt.Sprintf("controller.auditorChangeDelay = %s, want %d", got, *p.AuditorChangeDelay), nil
 		}
 	}
 

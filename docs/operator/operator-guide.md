@@ -20,9 +20,11 @@ the server, MongoDB and an IPFS node.
   strategy (`FixedPriceStrategy` or `OraclePriceStrategy`), `RedemptionEscrow` and
   `IncomeDistributor`. `RWAFactory` deploys and connects them through five delegatecall helpers
   to keep its runtime code within the EIP-170 size limit.
-- Contract versions: this guide covers rwa-v4. The server also supports rwa-v3, whose oracle
-  pricing uses the latest feed answer, and rwa-v2, which has no minimum purchase, oracle pricing
-  or income distribution. An rwa-v2 escrow retains its deploy-time strategy (§4a).
+- Contract versions: this guide covers rwa-v5. The server also supports rwa-v4, whose admin
+  replaces the auditor without a delay (`setAuditor`) and whose token has no disclosure URI;
+  rwa-v3, whose oracle pricing uses the latest feed answer; and rwa-v2, which has no minimum
+  purchase, oracle pricing or income distribution. An rwa-v2 escrow retains its deploy-time
+  strategy (§4a).
 - Server (Go/Gin): API, indexer, transaction manager and embedded admin console.
 - Signer (Go CLI): the auditor's EIP-712 signing tool. Run it on an offline machine.
 - Admin console (React, `web/`): embedded in the server binary and served at `/`.
@@ -99,7 +101,7 @@ a rescue function. Recovery requires the quote-token issuer to lift the restrict
      stablecoin; a market price of another asset is not valid. Purchase and redemption spreads
      are in basis points. On an L2, add the sequencer uptime feed and a grace period. The settings
      are immutable; the strategy does not detect a quote-token depeg.
-   - Dealing cut-off (rwa-v4 oracle only): use the first round published at least
+   - Dealing cut-off (rwa-v4 and later, oracle only): use the first round published at least
      `dealingCutoff` after the order. Set the cutoff to cover the maximum delay between
      valuation and publication. With a NAV valued at 16:00, published at 18:00 and a 2-hour
      cutoff, an order at 15:30 uses that day's NAV; an order at 16:30 waits for the next eligible
@@ -121,13 +123,17 @@ a rescue function. Recovery requires the quote-token issuer to lift the restrict
      updated feed, set `maxAge` above its heartbeat to avoid quotes reverting between updates. Set
      spreads to cover the largest price move you expect while trading is open.
    - Minimum purchase: the smallest quote per purchase, in quote-token units; 0 disables it.
-   - Purchase timeout (rwa-v4): the wait before a buyer can cancel an order with no usable
+   - Purchase timeout (rwa-v4 and later): the wait before a buyer can cancel an order with no usable
      pricing round, from 1 to 365 days. It must exceed the dealing cutoff plus the feed's longest
      normal update interval (see the cutoff above).
+   - Auditor change delay (rwa-v5): how long a new auditor stays announced on chain before it can
+     take over, up to 90 days and prefilled with 7. It is permanent. A longer delay gives holders
+     more notice, but a stolen auditor key also takes that long to replace, with the project
+     paused. Setup accepts 0 only on the local Anvil chain.
 
    Setup reads the factory version from `GET /api/v1/config`. Minimum purchase and oracle fields
-   are available for rwa-v3 and rwa-v4; dealing cutoff and purchase timeout are available only
-   for rwa-v4.
+   need rwa-v3 or later, dealing cutoff and purchase timeout need rwa-v4 or later, and the auditor
+   change delay needs rwa-v5.
 
 3. Deploy through either path:
 
@@ -140,8 +146,9 @@ a rescue function. Recovery requires the quote-token issuer to lift the restrict
      observes `ProjectDeployed` without signing or relaying the deployment.
    - Script: `contracts/script/Deploy.s.sol` deploys the helpers, factory and one project in a
      single run and logs their addresses. Roles default to the deployer, and omitting
-     `QUOTE_TOKEN` deploys mock USDC. Set the script's role and quote-token variables outside a
-     local chain. For server adoption, configure the new `contract.factory_address`, broadcast
+     `QUOTE_TOKEN` deploys mock USDC. `AUDITOR_CHANGE_DELAY` defaults to 0 on Anvil and 7 days
+     elsewhere; 0 elsewhere needs `ALLOW_ZERO_AUDITOR_CHANGE_DELAY=true`. Set the script's role
+     and quote-token variables outside a local chain. For server adoption, configure the new `contract.factory_address`, broadcast
      from `security.admin_address` and set `ADMIN` to that same address.
 
 4. Wait for verification before using the stack. With `security.admin_address` configured, the
@@ -157,7 +164,8 @@ a rescue function. Recovery requires the quote-token issuer to lift the restrict
    - bytecode at each project-contract address and the expected contract wiring;
    - for rwa-v3 and later, the minimum purchase, the oracle strategy's settings and the income
      distributor's token, quote token and Vault matching the deploy calldata;
-   - for rwa-v4, the purchase timeout and dealing cut-off matching the deploy calldata;
+   - for rwa-v4 and later, the purchase timeout and dealing cut-off matching the deploy calldata;
+   - for rwa-v5, the auditor change delay matching the deploy calldata;
    - role holders matching the deploy calldata, with no unexpected holders;
    - the Vault and escrow registered as system addresses, Allowed with no expiry;
    - no platform roles retained by the factory, including `DEFAULT_ADMIN_ROLE`.
@@ -235,21 +243,21 @@ and execute it. Multi-contract actions, such as role changes or admin transfer, 
 when submitted as one batch. The Security screen also exports acceptance for a pending Safe
 admin. Verify the chain ID in the filename and batch before import; use the Safe on that chain.
 
-Call `SupplyController.setAuditor`, `Vault.setTreasury` and `Vault.setStrategy` directly from
-the admin wallet or multisig; the console has no forms for them. Investors submit purchases,
+Call `Vault.setTreasury` and `Vault.setStrategy` directly from the admin wallet or multisig; the
+console has no forms for them. Investors submit purchases,
 redemption requests, claims and cancellations from their wallets through the investor app.
 
 ### Role matrix (see `../spec/roles.md`)
 
-| Role                      | Hosted on                        | Recommended production holder        | Powers                                                                                                        |
-| ------------------------- | -------------------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `DEFAULT_ADMIN_ROLE`      | each project governance contract | issuer multisig                      | grant/revoke roles; set auditor, treasury, Vault strategy and minimum purchase; freeze and force-transfer RWA |
-| `PAUSER_ROLE`             | `RWAToken`                       | issuer or security multisig          | pause and unpause the project                                                                                 |
-| `COMPLIANCE_ROLE`         | `ComplianceRegistry`             | server hot key and/or legal multisig | set wallet status and expiry                                                                                  |
-| `PRICER_ROLE`             | `FixedPriceStrategy` only        | issuer or pricer multisig            | set fixed prices                                                                                              |
-| `TREASURER_ROLE`          | `Vault`, `RedemptionEscrow`      | treasury multisig                    | withdraw proceeds; fund individual redemption requests                                                        |
-| `REDEMPTION_MANAGER_ROLE` | `RedemptionEscrow`               | issuer or legal multisig             | reject Pending, unfunded requests with a reason code                                                          |
-| `INCOME_MANAGER_ROLE`     | `IncomeDistributor`              | treasury or issuer multisig          | fund income distributions; extend claim deadlines                                                             |
+| Role                      | Hosted on                        | Recommended production holder        | Powers                                                                                                                                         |
+| ------------------------- | -------------------------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEFAULT_ADMIN_ROLE`      | each project governance contract | issuer multisig                      | grant/revoke roles; schedule auditor changes; set treasury, Vault strategy, minimum purchase and disclosure URI; freeze and force-transfer RWA |
+| `PAUSER_ROLE`             | `RWAToken`                       | issuer or security multisig          | pause and unpause the project                                                                                                                  |
+| `COMPLIANCE_ROLE`         | `ComplianceRegistry`             | server hot key and/or legal multisig | set wallet status and expiry                                                                                                                   |
+| `PRICER_ROLE`             | `FixedPriceStrategy` only        | issuer or pricer multisig            | set fixed prices                                                                                                                               |
+| `TREASURER_ROLE`          | `Vault`, `RedemptionEscrow`      | treasury multisig                    | withdraw proceeds; fund individual redemption requests                                                                                         |
+| `REDEMPTION_MANAGER_ROLE` | `RedemptionEscrow`               | issuer or legal multisig             | reject Pending, unfunded requests with a reason code                                                                                           |
+| `INCOME_MANAGER_ROLE`     | `IncomeDistributor`              | treasury or issuer multisig          | fund income distributions; extend claim deadlines                                                                                              |
 
 Deployment grants `PAUSER_ROLE` to `config.admin`; `ProjectConfig` has no separate pauser field.
 Grant the role after deployment if a different multisig should hold it. The auditor is an
@@ -271,9 +279,12 @@ Outside Anvil, `Deploy.s.sol` defaults to 24 hours and refuses zero unless
 - Transfer administration by calling `beginDefaultAdminTransfer(newAdmin)` on each governance
   contract, then having the incoming admin call `acceptDefaultAdminTransfer()` on each after
   its delay. Both steps are available on the Security screen.
-- Rotate the auditor with `SupplyController.setAuditor(newAuditor)`, which emits
-  `AuditorChanged`. Reissue unsigned `.rwa` packages to the new auditor. Used nonces and record
-  keys remain used. For a Safe auditor (v1.3.0 or later with `CompatibilityFallbackHandler`),
+- Rotate the auditor on the Security screen. The admin schedules the new address
+  (`scheduleAuditorChange`); after `auditorChangeDelay`, any wallet accepts it
+  (`acceptAuditorChange`), which emits `AuditorChanged`. The current auditor keeps signing until
+  then. A matured change does not expire, so cancel one you no longer want
+  (`cancelAuditorChange`). Scheduling another auditor restarts the delay. Reissue
+  unsigned `.rwa` packages to the new auditor. Used nonces and record keys remain used. For a Safe auditor (v1.3.0 or later with `CompatibilityFallbackHandler`),
   provision every owner with a policy naming the Safe and its current owners and threshold
   ([auditor guide, §7](../auditor/auditor-guide.md)).
 - Change the treasury or price strategy with `Vault.setTreasury` or `Vault.setStrategy`.
@@ -288,6 +299,8 @@ Outside Anvil, `Deploy.s.sol` defaults to 24 hours and refuses zero unless
   forward redemption request reverts `InvalidDealingCutoff`. In rwa-v2 the
   escrow retains its original strategy, so continue setting redemption prices there after a
   Vault strategy change; the split keeps `config_drift` raised (§7a).
+- Publish or withdraw the token's disclosure URI on the Security screen (`setDisclosureURI`). The
+  console accepts `https://` and `ipfs://`. The getter follows the ERC-8104 draft, which may change.
 - Change the minimum purchase with `Vault.setMinPurchaseQuote` on the Security screen. It
   requires the admin role and reverts while paused. Each rwa-v4 forward order keeps the minimum
   in force when it was placed, so existing orders are unaffected.
@@ -303,7 +316,7 @@ Call `RWAToken.pause()` or `unpause()` with `PAUSER_ROLE`.
 | While paused     | Operations                                                                                                                                                                                                                                                                                                        |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Revert           | ordinary transfers, `buy`, `requestPurchase`, `settlePurchase`, `withdrawProceeds`, `mint`, `burn`, `requestRedemption`, `fundRedemption`, `rejectRedemption`, `claimRedemption`, `Vault.setTreasury`, `Vault.setStrategy`, `Vault.setMinPurchaseQuote`, `createDistribution`, income `claim`, `reclaimUnclaimed` |
-| Remain available | timed-out `cancelRedemption`, `cancelPurchase`, `rejectPurchase` (paused only), price updates, `setAuditor`, compliance and role changes, `setFrozenTokens`, `forcedTransfer`, `extendClaimDeadline`                                                                                                              |
+| Remain available | timed-out `cancelRedemption`, `cancelPurchase`, `rejectPurchase` (paused only), price updates, `scheduleAuditorChange`, `acceptAuditorChange`, `cancelAuditorChange`, `setDisclosureURI`, compliance and role changes, `setFrozenTokens`, `forcedTransfer`, `extendClaimDeadline`                                 |
 
 Cancellation uses an escrow-only RWA return path that bypasses pause but still requires an
 Allowed beneficiary. See the [redemption state machine](../spec/redemption-state-machine.md).
@@ -556,8 +569,8 @@ transaction waits over 5 minutes, the keeper attempts a replacement with 20% hig
 to the configured fee caps. If a send times out and its outcome is unknown, the keeper keeps
 track of that transaction and rebroadcasts the same bytes instead of sending a second settlement.
 
-Use an rwa-v4 Vault address. Startup checks the RPC chain ID and runs an initial pass. A reverted
-or undecodable `nextPurchaseId` response aborts startup, as does any error in a `--once` run.
+Use the Vault address of an rwa-v4 or later project. Startup checks the RPC chain ID and runs an
+initial pass. A reverted or undecodable `nextPurchaseId` response aborts startup, as does any error in a `--once` run.
 Other first-pass errors in a long-running keeper, such as a dropped RPC connection, are logged
 and retried on the next poll, just as later pass errors are. The keeper exposes no
 metrics, so monitor the process, logs and wallet balance; a keeper that stops settling shows up
@@ -602,18 +615,19 @@ an 18-decimal RWA token; account for that scale if your token uses different dec
 Each alert finding writes a log line, increments `rwa_alerts_fired_total` and attempts an
 audit-log write. Repeated findings are counted on each check rather than deduplicated.
 
-| Kind                     | Condition                                                                                                                                          | Check interval                                         |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
-| `pending_redemption_sla` | Pending age reaches `alerts.pending_redemption_sla` (default 48h)                                                                                  | 5 minutes                                              |
-| `funded_claim_failure`   | Funded, unclaimed age reaches `alerts.funded_claim_failure_sla` (default 24h), measured from when the server indexed the funding event             | 5 minutes                                              |
-| `pending_purchase_sla`   | A purchase order's Pending age reaches `alerts.pending_purchase_sla` (default 24h): no round has priced it or no keeper has settled it (§4f)       | 5 minutes                                              |
-| `config_drift`           | contract wiring differs from the expected project state (§7a)                                                                                      | 5 minutes                                              |
-| `storage_degraded`       | MongoDB ping fails                                                                                                                                 | 30 seconds, when using MongoDB                         |
-| `kyc_monitoring_hit`     | an accepted Sumsub monitoring decision concerns a projected Allowed wallet, or an Onfido monitor reports changed matches (§4c)                     | accepted Sumsub decisions; each Onfido signal delivery |
-| `holder_cap_reached`     | webhook approval refused by the cap (§4d)                                                                                                          | each refused approval                                  |
-| `holder_cap_exceeded`    | unexpired, non-system Allowed count exceeds the cap (§4d)                                                                                          | 5 minutes                                              |
-| `sanctions_list_match`   | listed Allowed holder or refused webhook approval (§4c)                                                                                            | load/successful reload; each refused approval          |
-| `price_feed_stale`       | the Vault's `OraclePriceStrategy.latestPrice()` reverts (stale, invalid, sequencer down, grace period, changed decimals); RPC failures are skipped | 5 minutes                                              |
+| Kind                       | Condition                                                                                                                                          | Check interval                                         |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `pending_redemption_sla`   | Pending age reaches `alerts.pending_redemption_sla` (default 48h)                                                                                  | 5 minutes                                              |
+| `funded_claim_failure`     | Funded, unclaimed age reaches `alerts.funded_claim_failure_sla` (default 24h), measured from when the server indexed the funding event             | 5 minutes                                              |
+| `pending_purchase_sla`     | A purchase order's Pending age reaches `alerts.pending_purchase_sla` (default 24h): no round has priced it or no keeper has settled it (§4f)       | 5 minutes                                              |
+| `auditor_change_scheduled` | an auditor change is scheduled and not yet accepted or cancelled (§4a)                                                                             | 5 minutes                                              |
+| `config_drift`             | contract wiring differs from the expected project state (§7a)                                                                                      | 5 minutes                                              |
+| `storage_degraded`         | MongoDB ping fails                                                                                                                                 | 30 seconds, when using MongoDB                         |
+| `kyc_monitoring_hit`       | an accepted Sumsub monitoring decision concerns a projected Allowed wallet, or an Onfido monitor reports changed matches (§4c)                     | accepted Sumsub decisions; each Onfido signal delivery |
+| `holder_cap_reached`       | webhook approval refused by the cap (§4d)                                                                                                          | each refused approval                                  |
+| `holder_cap_exceeded`      | unexpired, non-system Allowed count exceeds the cap (§4d)                                                                                          | 5 minutes                                              |
+| `sanctions_list_match`     | listed Allowed holder or refused webhook approval (§4c)                                                                                            | load/successful reload; each refused approval          |
+| `price_feed_stale`         | the Vault's `OraclePriceStrategy.latestPrice()` reverts (stale, invalid, sequencer down, grace period, changed decimals); RPC failures are skipped | 5 minutes                                              |
 
 The platform has no dedicated metrics for indexer lag, RPC errors or stuck nonces. Check the
 Security screen's stale-data warning (`securityStale` on `GET /api/v1/project`) and the
@@ -762,8 +776,9 @@ explicitly because it defaults to `raw`.
 The admin can replace the auditor, treasury and Vault strategy and change role holders (§4a).
 For the compliance key, provision the replacement through the key provider, grant it
 `COMPLIANCE_ROLE`, switch the server to it and revoke the old key's role. Rehearse the cutover
-on a testnet first. Auditor rotation emits `AuditorChanged`; reissue in-flight unsigned
-packages to the new auditor.
+on a testnet first. Auditor rotation takes `auditorChangeDelay` seconds between
+scheduling and acceptance and emits `AuditorChanged`; reissue in-flight unsigned packages to the
+new auditor.
 
 ### Rotation and recovery rehearsal
 
@@ -812,6 +827,11 @@ drift there.
 
 ## 8. Honest limitations
 
+- The issuer cannot change the auditor without announcing it on chain `auditorChangeDelay` seconds
+  in advance. The delay does not stop an admin who waits it out, and only an admin can cancel a
+  scheduled change. Projects before rwa-v5, or deployed with a zero delay, give no notice.
+- Replacing a stolen auditor key takes the same delay. Until acceptance only a pause stops that key,
+  and pausing also stops purchases, transfers and redemption funding.
 - A redemption request does not guarantee funding; the issuer decides under its policy.
 - A registry block leaves the wallet's RWA balance in place. Recovery requires an admin
   `forcedTransfer` to an Allowed wallet.

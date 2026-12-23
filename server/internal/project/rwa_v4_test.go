@@ -192,8 +192,8 @@ func TestReconcileDeploymentAdoptsAV4Deployment(t *testing.T) {
 	}
 }
 
-func TestSupportedFactoryVersionsAreExactlyV2V3V4(t *testing.T) {
-	if len(SupportedFactoryVersions) != 3 || !SupportedFactoryVersions["rwa-v2"] || !SupportedFactoryVersions["rwa-v3"] || !SupportedFactoryVersions["rwa-v4"] {
+func TestSupportedFactoryVersionsAreExactlyV2ToV5(t *testing.T) {
+	if len(SupportedFactoryVersions) != 4 || !SupportedFactoryVersions["rwa-v5"] || !SupportedFactoryVersions["rwa-v2"] || !SupportedFactoryVersions["rwa-v3"] || !SupportedFactoryVersions["rwa-v4"] {
 		t.Errorf("SupportedFactoryVersions = %v", SupportedFactoryVersions)
 	}
 }

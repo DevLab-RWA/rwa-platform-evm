@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { keccak256, toFunctionSelector, toHex } from "viem";
 import {
+  disclosureAbi,
   erc7943Abi,
   incomeDistributorAbi,
   incomeDistributorErrorsAbi,
@@ -12,7 +13,9 @@ import {
   rwaFactoryAbi,
   rwaFactoryV3Abi,
   rwaFactoryV4Abi,
+  rwaFactoryV5Abi,
   supplyControllerAbi,
+  supplyControllerErrorsAbi,
   vaultAbi,
   vaultErrorsAbi,
 } from "./abis";
@@ -71,7 +74,9 @@ describe("supplyControllerAbi attestation tuples", () => {
     ["mint", "MintAttestation", "mintTypehash"],
     ["burn", "BurnAttestation", "burnTypehash"],
   ] as const)("%s tuple hashes to the pinned typehash", (name, type, key) => {
-    const fragment = supplyControllerAbi.find((e) => e.name === name)!;
+    const fragment = supplyControllerAbi.find(
+      (e): e is Extract<typeof e, { name: "mint" | "burn" }> => e.name === name,
+    )!;
     const fields = fragment.inputs[0].components
       .map((c) => `${c.type} ${c.name}`)
       .join(",");
@@ -129,7 +134,10 @@ describe.skipIf(!FORGE_BUILT && !process.env.CI)(
   "pinned ABIs match the forge artifacts",
   () => {
     const cases = [
-      ["RWAFactory", rwaFactoryV4Abi],
+      ["RWAFactory", rwaFactoryV5Abi],
+      ["RWAToken", disclosureAbi],
+      ["SupplyController", supplyControllerAbi],
+      ["SupplyController", supplyControllerErrorsAbi],
       ["Vault", vaultAbi],
       ["Vault", vaultErrorsAbi],
       ["OraclePriceStrategy", oracleStrategyErrorsAbi],
@@ -179,7 +187,7 @@ describe.skipIf(!FORGE_BUILT && !process.env.CI)(
 
 // Selector fixtures from Foundry's `cast sig` check function/error names and parameter types
 // without requiring forge artifacts
-describe("rwa-v4 pinned fragments", () => {
+describe("rwa-v4 and rwa-v5 pinned fragments", () => {
   const v3 = rwaFactoryV3Abi[0].inputs[0].components.map((c) => c.name);
   const v4 = rwaFactoryV4Abi[0].inputs[0].components.map((c) => c.name);
 
@@ -200,6 +208,11 @@ describe("rwa-v4 pinned fragments", () => {
     );
   });
 
+  it("appends auditorChangeDelay to the rwa-v5 deploy tuple", () => {
+    const v5 = rwaFactoryV5Abi[0].inputs[0].components.map((c) => c.name);
+    expect(v5).toEqual([...v4, "auditorChangeDelay"]);
+  });
+
   it("ends the getPurchase order tuple with the minimum recorded at request time", () => {
     const getPurchase = vaultAbi.find((e) => e.name === "getPurchase")!;
     expect(getPurchase.outputs[0].components.map((c) => c.name)).toEqual([
@@ -218,6 +231,23 @@ describe("rwa-v4 pinned fragments", () => {
   it.each([
     ["rwa-v3 deploy", rwaFactoryV3Abi[0], "0xc91ac6b4"],
     ["rwa-v4 deploy", rwaFactoryV4Abi[0], "0x29a5a742"],
+    ["rwa-v5 deploy", rwaFactoryV5Abi[0], "0x8230dab8"],
+    [
+      "SupplyController.scheduleAuditorChange",
+      supplyControllerAbi.find((e) => e.name === "scheduleAuditorChange")!,
+      "0x42512f88",
+    ],
+    [
+      "SupplyController.acceptAuditorChange",
+      supplyControllerAbi.find((e) => e.name === "acceptAuditorChange")!,
+      "0x76bf001d",
+    ],
+    [
+      "SupplyController.cancelAuditorChange",
+      supplyControllerAbi.find((e) => e.name === "cancelAuditorChange")!,
+      "0x324f3e3d",
+    ],
+    ["RWAToken.setDisclosureURI", disclosureAbi[0], "0xa9cb87eb"],
     [
       "Vault.settlePurchase",
       vaultAbi.find((e) => e.name === "settlePurchase")!,

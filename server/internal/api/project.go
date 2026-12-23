@@ -122,7 +122,7 @@ func (app *App) readLivePricing(ctx context.Context, p *models.Project, strategy
 		kind = p.StrategyKind
 	}
 	res := livePricing{kind: kind, expires: time.Now().Add(livePricingTTL)}
-	if p.Version == bindings.FactoryVersionV4 {
+	if bindings.IsV4OrLater(p.Version) {
 		res.forwardPriced = app.Sales.ForwardPriced(ctx, addr)
 	}
 	if kind == sales.KindOracle {

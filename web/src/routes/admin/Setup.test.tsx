@@ -727,6 +727,32 @@ describe("Setup by factory version", () => {
       expect(sentConfig()).not.toHaveProperty("dealingCutoff");
     });
 
+    it("sends the auditor change delay on an rwa-v5 factory only", async () => {
+      await reachForm("rwa-v5");
+      fillOracle("7200");
+      const field = screen.getByLabelText("Auditor change delay (seconds)");
+      expect(field).toHaveValue(604800);
+      fill("Auditor change delay (seconds)", "7776001");
+      expect(review()).toBeDisabled();
+      expect(field).toHaveAttribute("aria-invalid", "true");
+      fill("Auditor change delay (seconds)", "864000");
+      await confirm();
+      expect(sentConfig()).toMatchObject({
+        auditorChangeDelay: 864_000,
+        dealingCutoff: 7200n,
+      });
+    });
+
+    it("sends no auditor change delay on an rwa-v4 factory", async () => {
+      await reachForm();
+      fillOracle("7200");
+      expect(
+        screen.queryByLabelText("Auditor change delay (seconds)"),
+      ).toBeNull();
+      await confirm();
+      expect(sentConfig()).not.toHaveProperty("auditorChangeDelay");
+    });
+
     it("asks for a purchase timeout on a Fixed project, defaulting to 7 days, and no cut-off", async () => {
       await reachForm();
       fill("Purchase price per whole token (whole quote-token units)", "2");

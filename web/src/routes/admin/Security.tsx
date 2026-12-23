@@ -46,6 +46,7 @@ import {
   waitForTxReceipt,
 } from "../../lib/wallet";
 import { TableWrap } from "../../components/TableWrap";
+import { AuditorSection, DisclosureSection } from "./AuditorControls";
 
 type Addresses = components["schemas"]["Addresses"];
 
@@ -330,6 +331,22 @@ export function Security() {
             />
           </RoleGate>
         </section>
+      )}
+
+      {/* Only rwa-v5 projects report a delay; earlier contracts have neither surface */}
+      {shownProj?.auditorChangeDelay !== undefined && (
+        <>
+          <AuditorSection
+            project={shownProj}
+            chainId={chainId}
+            onChanged={project.reload}
+          />
+          <DisclosureSection
+            project={shownProj}
+            chainId={chainId}
+            onChanged={project.reload}
+          />
+        </>
       )}
 
       {/* Only a Fixed strategy has a PRICER_ROLE and price setters; an older server omits the kind */}

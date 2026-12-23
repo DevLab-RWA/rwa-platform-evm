@@ -1,6 +1,7 @@
 package bindings
 
 import (
+	"fmt"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
@@ -34,8 +35,11 @@ const supplyControllerABIJSON = `[
   {"type":"function","name":"burn","stateMutability":"nonpayable",
     "inputs":[` + burnAttestationTupleJSON + `,{"name":"signature","type":"bytes"}],
     "outputs":[]},
-  {"type":"function","name":"setAuditor","stateMutability":"nonpayable",
+  {"type":"function","name":"auditorChangeDelay","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"uint48"}]},
+  {"type":"function","name":"scheduleAuditorChange","stateMutability":"nonpayable",
     "inputs":[{"name":"newAuditor","type":"address"}],"outputs":[]},
+  {"type":"function","name":"acceptAuditorChange","stateMutability":"nonpayable","inputs":[],"outputs":[]},
+  {"type":"function","name":"cancelAuditorChange","stateMutability":"nonpayable","inputs":[],"outputs":[]},
   {"type":"function","name":"auditor","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]},
   {"type":"function","name":"profileDigest","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"bytes32"}]},
   {"type":"function","name":"vault","stateMutability":"view","inputs":[],"outputs":[{"name":"","type":"address"}]},
@@ -60,7 +64,13 @@ const supplyControllerABIJSON = `[
   {"type":"event","name":"AuditorChanged","anonymous":false,"inputs":[
     {"name":"previousAuditor","type":"address","indexed":true},
     {"name":"newAuditor","type":"address","indexed":true},
-    {"name":"caller","type":"address","indexed":true}]}
+    {"name":"caller","type":"address","indexed":true}]},
+  {"type":"event","name":"AuditorChangeScheduled","anonymous":false,"inputs":[
+    {"name":"current","type":"address","indexed":true},
+    {"name":"pending","type":"address","indexed":true},
+    {"name":"effectiveAt","type":"uint48","indexed":false}]},
+  {"type":"event","name":"AuditorChangeCancelled","anonymous":false,"inputs":[
+    {"name":"pending","type":"address","indexed":true}]}
 ]`
 
 // SupplyController encodes calldata / decodes events for ISupplyController.
@@ -106,9 +116,38 @@ func (s SupplyController) PackBurn(b BurnAttestation, signature []byte) ([]byte,
 	return s.ABI.Pack("burn", b, signature)
 }
 
-// PackSetAuditor builds calldata for setAuditor(address).
-func (s SupplyController) PackSetAuditor(newAuditor common.Address) ([]byte, error) {
-	return s.ABI.Pack("setAuditor", newAuditor)
+// PackScheduleAuditorChange builds calldata for the rwa-v5 scheduleAuditorChange(address).
+func (s SupplyController) PackScheduleAuditorChange(newAuditor common.Address) ([]byte, error) {
+	return s.ABI.Pack("scheduleAuditorChange", newAuditor)
+}
+
+// PackAcceptAuditorChange builds calldata for the rwa-v5 acceptAuditorChange().
+func (s SupplyController) PackAcceptAuditorChange() ([]byte, error) {
+	return s.ABI.Pack("acceptAuditorChange")
+}
+
+// AuditorChangeScheduledEvent mirrors AuditorChangeScheduled; EffectiveAt is a Unix timestamp.
+type AuditorChangeScheduledEvent struct {
+	Current     common.Address
+	Pending     common.Address
+	EffectiveAt *big.Int
+}
+
+// UnpackAuditorChangeScheduled decodes an AuditorChangeScheduled log, rejecting one without both
+// indexed addresses.
+func (s SupplyController) UnpackAuditorChangeScheduled(data []byte, topics []common.Hash) (AuditorChangeScheduledEvent, error) {
+	var partial struct{ EffectiveAt *big.Int }
+	if err := s.ABI.UnpackIntoInterface(&partial, "AuditorChangeScheduled", data); err != nil {
+		return AuditorChangeScheduledEvent{}, err
+	}
+	if len(topics) < 3 {
+		return AuditorChangeScheduledEvent{}, fmt.Errorf("bindings: AuditorChangeScheduled log has %d topics, want 3", len(topics))
+	}
+	return AuditorChangeScheduledEvent{
+		Current:     common.HexToAddress(topics[1].Hex()),
+		Pending:     common.HexToAddress(topics[2].Hex()),
+		EffectiveAt: partial.EffectiveAt,
+	}, nil
 }
 
 // MintedEvent mirrors the Minted event's non-indexed data.

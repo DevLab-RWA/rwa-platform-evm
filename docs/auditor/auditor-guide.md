@@ -176,11 +176,17 @@ writing the result. `--unsafe-test-mode` allows those failures with warnings. Th
 itself is not synced like the audit logs.
 
 Back up the encrypted keystore offline, preferably in a separate location. Losing access can
-interrupt supply operations until the platform admin appoints a replacement auditor. If you
+interrupt supply operations until the platform admin appoints a replacement auditor, which takes at
+least the project's `auditorChangeDelay` (7 days by default). If you
 suspect exposure of the key or password, notify the admin immediately and follow
 [incident response](../security/incident-response.md), "Compromised auditor key". Once the
 auditor change takes effect on-chain, `SupplyController` rejects unsubmitted attestations naming
-the old auditor. Changing the local password does not revoke signatures.
+the old auditor. Until then they remain valid unless the project is paused. Changing the local
+password does not revoke signatures.
+
+Watch `AuditorChangeScheduled` on the `SupplyController`: the issuer cannot change the auditor
+without announcing it on chain `auditorChangeDelay` seconds in advance. The announcement names the
+new auditor and the earliest acceptance time. You cannot veto the change.
 
 For a Safe owner key, also notify the other owners, replace the compromised owner on the Safe,
 and update every owner's policy (§7). One owner key can authorize alone when the Safe's

@@ -96,7 +96,8 @@ type fixtureOpts struct {
 	// v3 builds an rwa-v3 deployment with an income distributor; v4 builds an rwa-v4 one, which
 	// has everything v3 has plus the purchase timeout and, for an oracle, the dealing cut-off.
 	// oracle (v3 and v4 only) deploys an OraclePriceStrategy instead of a FixedPriceStrategy.
-	v3, v4, oracle bool
+	// v5 adds the auditor change delay to a v4 fixture (set both).
+	v3, v4, v5, oracle bool
 }
 
 type verifyFixture struct {
@@ -138,6 +139,10 @@ func newVerifyFixtureOpts(t *testing.T, o fixtureOpts) *verifyFixture {
 			cfg.DealingCutoff = 7200
 		}
 	}
+	if o.v5 {
+		version = bindings.FactoryVersionV5
+		cfg.AuditorChangeDelay = big.NewInt(604800)
+	}
 	if o.oracle {
 		cfg.StrategyKind = bindings.StrategyKindOracle
 		cfg.PurchasePricePerWholeToken, cfg.RedemptionPricePerWholeToken = big.NewInt(0), big.NewInt(0)
@@ -178,8 +183,10 @@ func newVerifyFixtureOpts(t *testing.T, o fixtureOpts) *verifyFixture {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if o.v4 {
+		if o.v5 {
 			calldata, err = factoryABI.PackDeploy(cfg)
+		} else if o.v4 {
+			calldata, err = factoryABI.PackDeployV4(cfg)
 		} else {
 			calldata, err = factoryABI.PackDeployV3(cfg)
 		}
@@ -287,6 +294,9 @@ func newVerifyFixtureOpts(t *testing.T, o fixtureOpts) *verifyFixture {
 	setViewResponse(controllerABI, "token", tokenAddr)
 	setViewResponse(controllerABI, "auditor", cfg.Auditor)
 	setViewResponse(controllerABI, "profileDigest", cfg.ProfileDigest)
+	if o.v5 {
+		setViewResponse(controllerABI, "auditorChangeDelay", cfg.AuditorChangeDelay)
+	}
 	strategyABI := bindings.NewFixedPriceStrategy().ABI
 	setViewResponse(strategyABI, "tokenDecimals", cfg.Decimals)
 	if !o.oracle {

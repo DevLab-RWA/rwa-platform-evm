@@ -108,6 +108,7 @@ var SupportedFactoryVersions = map[string]bool{
 	bindings.FactoryVersionV2: true,
 	bindings.FactoryVersionV3: true,
 	bindings.FactoryVersionV4: true,
+	bindings.FactoryVersionV5: true,
 }
 
 // ReconcileDeployment repeatedly adopts and verifies the newest authorized
@@ -461,7 +462,8 @@ func (s *Service) VerifyDeployment(ctx context.Context, txHash common.Hash, prof
 
 // applyConfig copies signed roles, treasury, auditor, quote token, prices, timeout and
 // the rwa-v3 minimum purchase, income manager and strategy configuration, and the rwa-v4
-// purchase timeout and dealing cut-off, onto p for verifyRoles and verifyImmutableConfig.
+// purchase timeout and dealing cut-off, and the rwa-v5 auditor change delay, onto p for
+// verifyRoles and verifyImmutableConfig.
 // An Oracle strategy has no stored prices.
 func applyConfig(p *models.Project, cfg bindings.DeployCall) {
 	p.Admin = cfg.Admin.Hex()
@@ -474,8 +476,13 @@ func applyConfig(p *models.Project, cfg bindings.DeployCall) {
 	p.QuoteToken = cfg.QuoteToken.Hex()
 	p.RedemptionTimeout = int64(cfg.RedemptionTimeout)
 	p.StrategyKind = models.StrategyKindFixed
-	if cfg.Version == bindings.FactoryVersionV4 {
+	if bindings.IsV4OrLater(cfg.Version) {
 		p.PurchaseTimeout = int64(cfg.PurchaseTimeout)
+	}
+	p.AuditorChangeDelay = nil
+	if bindings.IsV5OrLater(cfg.Version) && cfg.AuditorChangeDelay != nil {
+		delay := cfg.AuditorChangeDelay.Int64() // uint48
+		p.AuditorChangeDelay = &delay
 	}
 	if bindings.IsV3OrLater(cfg.Version) {
 		p.IncomeManager = cfg.IncomeManager.Hex()

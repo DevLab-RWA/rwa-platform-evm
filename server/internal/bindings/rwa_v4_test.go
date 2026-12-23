@@ -20,7 +20,7 @@ func TestUnpackDeployInputDecodesRwaV4(t *testing.T) {
 	f := NewFactory()
 	cfg := v4Config()
 
-	data, err := f.PackDeploy(cfg)
+	data, err := f.PackDeployV4(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestUnpackDeployInputDecodesRwaV4(t *testing.T) {
 
 func TestDeploySelectorsAreDistinctAndPinned(t *testing.T) {
 	f := NewFactory()
-	v4, v3, v2 := f.ABI.Methods["deploy"].ID, f.ABIV3.Methods["deploy"].ID, f.ABIV2.Methods["deploy"].ID
+	v4, v3, v2 := f.ABIV4.Methods["deploy"].ID, f.ABIV3.Methods["deploy"].ID, f.ABIV2.Methods["deploy"].ID
 	if string(v4) == string(v3) || string(v3) == string(v2) || string(v4) == string(v2) {
 		t.Fatalf("deploy selectors collide: v4=%x v3=%x v2=%x", v4, v3, v2)
 	}
@@ -65,7 +65,7 @@ func TestPackDeployV3DropsTheV4Fields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	v4Data, err := f.PackDeploy(v4Config())
+	v4Data, err := f.PackDeployV4(v4Config())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestProjectDeployedSharesOneTopicAcrossV3AndV4(t *testing.T) {
 		t.Error("ProjectDeployedLayout must map v4 and v3 to the v3 layout and keep v2")
 	}
 	if IsV3OrLater(FactoryVersionV2) || !IsV3OrLater(FactoryVersionV3) || !IsV3OrLater(FactoryVersionV4) || IsV3OrLater("") {
-		t.Error("IsV3OrLater must accept rwa-v3 and rwa-v4 only")
+		t.Error("IsV3OrLater must accept rwa-v3 and rwa-v4 and reject rwa-v2")
 	}
 }
 

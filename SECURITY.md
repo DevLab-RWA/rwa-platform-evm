@@ -36,9 +36,18 @@ deployments only.
 
 These are documented. Open a regular issue to discuss them:
 
-- The admin can replace the auditor with immediate effect through
-  `SupplyController.setAuditor`. The auditor signature therefore does not
-  protect against a malicious or compromised admin. Use a multisig admin.
+- The issuer cannot change the auditor without announcing it on chain
+  `auditorChangeDelay` seconds in advance. This gives notice, not protection: a
+  malicious or compromised admin can still schedule its own auditor and wait.
+  A project deployed with a zero delay gives no notice, and projects deployed
+  before `rwa-v5` replace the auditor at once. Use a multisig admin and
+  monitor `AuditorChangeScheduled`.
+- A scheduled auditor change stays acceptable by anyone until it is accepted,
+  replaced or cancelled, so an old one can take effect long after its delay.
+- The delay also applies to replacing a stolen auditor key. Pausing the project
+  is the only way to stop that key in the meantime.
+- `disclosureURI` implements the ERC-8104 draft, which may change. The issuer
+  sets it, and the contracts do not check what it points to.
 - The admin can freeze balances and force transfers. This is part of ERC-7943.
 - The contracts have not had an external audit.
 - The Docker stack in `docker/` is for local development only.

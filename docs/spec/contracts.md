@@ -14,10 +14,10 @@ OraclePriceStrategy has no roles. See `roles.md`.
 `RWAToken.paused()` is the project emergency flag, controlled by `PAUSER_ROLE` through
 `pause()` / `unpause()`.
 
-| While paused | Functions                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Revert       | every RWA transfer (OpenZeppelin `EnforcedPause`), `SupplyController.mint`/`burn`, `Vault.buy`, `requestPurchase`, `settlePurchase`, `withdrawProceeds`, `setStrategy`, `setTreasury`, `setMinPurchaseQuote`, `RedemptionEscrow.requestRedemption`, `fundRedemption`, `rejectRedemption`, `claimRedemption`, `IncomeDistributor.createDistribution`, `claim`, `reclaimUnclaimed` (all `ProjectPaused` except the transfers) |
-| Keep working | `Vault.cancelPurchase`, `rejectPurchase` (only while paused), `RedemptionEscrow.cancelRedemption` (through `RWAToken.returnEscrowedRWA`), `RWAToken.setFrozenTokens`, `forcedTransfer`, `SupplyController.setAuditor`, `FixedPriceStrategy` price setters, `IncomeDistributor.extendClaimDeadline`, `ComplianceRegistry.setStatus`/`setStatuses`, role grants and revocations, admin transfers                              |
+| While paused | Functions                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Revert       | every RWA transfer (OpenZeppelin `EnforcedPause`), `SupplyController.mint`/`burn`, `Vault.buy`, `requestPurchase`, `settlePurchase`, `withdrawProceeds`, `setStrategy`, `setTreasury`, `setMinPurchaseQuote`, `RedemptionEscrow.requestRedemption`, `fundRedemption`, `rejectRedemption`, `claimRedemption`, `IncomeDistributor.createDistribution`, `claim`, `reclaimUnclaimed` (all `ProjectPaused` except the transfers)                                                             |
+| Keep working | `Vault.cancelPurchase`, `rejectPurchase` (only while paused), `RedemptionEscrow.cancelRedemption` (through `RWAToken.returnEscrowedRWA`), `RWAToken.setFrozenTokens`, `forcedTransfer`, `SupplyController.scheduleAuditorChange`, `acceptAuditorChange` and `cancelAuditorChange`, `RWAToken.setDisclosureURI`, `FixedPriceStrategy` price setters, `IncomeDistributor.extendClaimDeadline`, `ComplianceRegistry.setStatus`/`setStatuses`, role grants and revocations, admin transfers |
 
 The two token transfer paths available during pause are `returnEscrowedRWA` and `forcedTransfer`,
 described below. In an ordinary transfer the compliance and frozen-balance checks run before the
@@ -39,6 +39,16 @@ pause check, so an ineligible transfer can revert with its specific error instea
 - `pause()` / `unpause()` require `PAUSER_ROLE`, initially granted to the project admin.
 - `returnEscrowedRWA(to, value)` requires the wired escrow (`OnlyRedemptionEscrow`) and both
   endpoints to be Allowed. It debits the escrow and calls `ERC20._update` directly, bypassing pause.
+
+### Disclosure URI
+
+`disclosureURI()` returns the issuer's public disclosure reference, empty until set. Admin-only
+`setDisclosureURI(uri)` replaces it, emits `DisclosureURIUpdated(uri)` and works while paused; an
+empty string withdraws it. The contract does not validate the value, so clients must treat it as
+untrusted text. The getter in `contracts/src/interfaces/IERC8104.sol` implements the
+[ERC-8104 draft](https://github.com/ethereum/ERCs/pull/1409), which may change; the draft defines no
+ERC-165 interface ID, so `supportsInterface` does not report it. The setter and event are the
+platform's own.
 
 ### ERC-7943 (uRWA)
 
@@ -111,11 +121,27 @@ system-address status prevents freezing or seizure of its balance.
 
 ## SupplyController
 
-`token`, `vault` and `profileDigest` are immutable. Admin-only `setAuditor(newAuditor)` works
-while paused, rejects zero (`ZeroAddressAuditor`) and emits `AuditorChanged(previous, new, caller)`.
+`token`, `vault`, `profileDigest` and `auditorChangeDelay` are immutable.
 The constructor rejects zero token or Vault (`ZeroAddress`) and zero auditor
 (`ZeroAddressAuditor`). OpenZeppelin `EIP712` uses name `RWA-Supply-Attestation`, version `1`.
 `SignatureChecker.isValidSignatureNowCalldata` accepts EOA and ERC-1271 auditors, including a Safe.
+
+The auditor changes in two steps, both available while paused:
+
+- Admin-only `scheduleAuditorChange(newAuditor)` rejects zero (`ZeroAddressAuditor`) and the current
+  auditor (`AuditorUnchanged`). It sets `pendingAuditor` and
+  `pendingAuditorEffectiveAt = block.timestamp + auditorChangeDelay` and emits
+  `AuditorChangeScheduled(current, pending, effectiveAt)`. Scheduling over a pending change first
+  emits `AuditorChangeCancelled` for it and restarts the delay.
+- Permissionless `acceptAuditorChange()` requires a pending change (`NoPendingAuditorChange`) and
+  `block.timestamp >= pendingAuditorEffectiveAt` (`AuditorChangeNotReady`). It sets `auditor`,
+  clears the pending change and emits `AuditorChanged(previous, new, caller)`.
+- Admin-only `cancelAuditorChange()` requires a pending change, clears it and emits
+  `AuditorChangeCancelled(pending)`.
+
+A pending change does not expire: it stays acceptable until accepted, replaced or cancelled. Until
+acceptance the current auditor's attestations remain valid. After it, unsubmitted attestations
+naming the previous auditor fail with `WrongAuditor`.
 
 `mint(attestation, signature)` runs these checks and effects in order:
 
@@ -398,6 +424,7 @@ Permissionless `deploy(ProjectConfig)` performs these steps in one transaction:
      `sequencerGracePeriod` both set or both zero (reported as `sequencerGracePeriod`)
    - `1 day <= purchaseTimeout <= 365 days` and `1 day <= redemptionTimeout <= 365 days`
    - `Oracle`: positive `dealingCutoff` below both timeouts
+   - `auditorChangeDelay <= 90 days`; zero is accepted
 
    It does not validate `name`, `symbol`, `projectId`, `profileDigest`, `minPurchaseQuote` or
    `adminTransferDelay`. An `Oracle` deployment also reverts if the quote token has no
@@ -416,4 +443,4 @@ Permissionless `deploy(ProjectConfig)` performs these steps in one transaction:
 
 The platform derives `projectId` and `profileDigest` from the profile (`asset-profile.md`).
 The factory emits both unchanged; the digest also becomes SupplyController's immutable value.
-`version()` returns `"rwa-v4"`.
+`version()` returns `"rwa-v5"`.

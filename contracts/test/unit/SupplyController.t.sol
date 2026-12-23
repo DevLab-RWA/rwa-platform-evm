@@ -180,8 +180,7 @@ contract SupplyControllerTest is TestBase {
 
     function test_mint_erc1271AuditorAccepted() public {
         ERC1271Wallet wallet = new ERC1271Wallet(auditor);
-        vm.prank(admin);
-        supplyController.setAuditor(address(wallet));
+        _rotateAuditor(address(wallet));
 
         ISupplyController.MintAttestation memory a = _mintAttestation(address(wallet), 1 ether, "REC-1", 1);
         bytes memory sig = _signMint(a, AUDITOR_PK);
@@ -191,8 +190,7 @@ contract SupplyControllerTest is TestBase {
 
     function test_mint_erc1271RevokedReverts() public {
         ERC1271Wallet wallet = new ERC1271Wallet(auditor);
-        vm.prank(admin);
-        supplyController.setAuditor(address(wallet));
+        _rotateAuditor(address(wallet));
         wallet.setRevoked(true);
 
         ISupplyController.MintAttestation memory a = _mintAttestation(address(wallet), 1 ether, "REC-1", 1);
@@ -476,13 +474,13 @@ contract SupplyControllerTest is TestBase {
 
     /// @dev A second controller with identical token, vault, profile and auditor, so only its address differs
     function _otherController() internal returns (SupplyController other) {
-        other = new SupplyController(address(token), address(vault), PROFILE_DIGEST, auditor, admin, 0);
+        other = new SupplyController(address(token), address(vault), PROFILE_DIGEST, auditor, admin, 0, 0);
         assertTrue(address(other) != address(supplyController));
     }
 
     function test_constructor_zeroAuditorReverts() public {
         vm.expectRevert(ISupplyController.ZeroAddressAuditor.selector);
-        new SupplyController(address(token), address(vault), PROFILE_DIGEST, address(0), admin, 0);
+        new SupplyController(address(token), address(vault), PROFILE_DIGEST, address(0), admin, 0, 0);
     }
 
     // ---- helpers ----
@@ -515,45 +513,179 @@ contract SupplyControllerTest is TestBase {
         assertFalse(supplyController.operationIdUsed(b.operationId));
     }
 
-    // ---- setAuditor ----
+    // ---- auditor change ----
 
-    function test_setAuditor_onlyAdmin() public {
-        bytes32 role = supplyController.DEFAULT_ADMIN_ROLE();
-        vm.prank(outsider);
+    function _schedule(address next) internal returns (uint48 effectiveAt) {
+        effectiveAt = uint48(block.timestamp) + AUDITOR_CHANGE_DELAY;
+        vm.prank(admin);
+        supplyController.scheduleAuditorChange(next);
+    }
+
+    function _assertPending(address next, uint48 effectiveAt) internal view {
+        assertEq(supplyController.pendingAuditor(), next);
+        assertEq(supplyController.pendingAuditorEffectiveAt(), effectiveAt);
+    }
+
+    function _expectNotAdmin(address caller) internal {
         vm.expectRevert(
-            abi.encodeWithSelector(IAccessControl.AccessControlUnauthorizedAccount.selector, outsider, role)
+            abi.encodeWithSelector(
+                IAccessControl.AccessControlUnauthorizedAccount.selector, caller, supplyController.DEFAULT_ADMIN_ROLE()
+            )
         );
-        supplyController.setAuditor(outsider);
     }
 
-    function test_setAuditor_zeroAddressReverts() public {
-        vm.prank(admin);
+    function test_auditorChange_initialState() public view {
+        assertEq(supplyController.auditorChangeDelay(), AUDITOR_CHANGE_DELAY);
+        _assertPending(address(0), 0);
+    }
+
+    function test_scheduleAuditorChange_onlyAdmin() public {
+        _expectNotAdmin(outsider);
+        vm.prank(outsider);
+        supplyController.scheduleAuditorChange(outsider);
+    }
+
+    function test_scheduleAuditorChange_rejectsZeroAndCurrentAuditor() public {
+        vm.startPrank(admin);
         vm.expectRevert(ISupplyController.ZeroAddressAuditor.selector);
-        supplyController.setAuditor(address(0));
+        supplyController.scheduleAuditorChange(address(0));
+        vm.expectRevert(abi.encodeWithSelector(ISupplyController.AuditorUnchanged.selector, auditor));
+        supplyController.scheduleAuditorChange(auditor);
+        vm.stopPrank();
+        _assertPending(address(0), 0);
     }
 
-    function test_setAuditor_emitsAndUpdatesSigner() public {
-        vm.prank(admin);
+    function test_scheduleAuditorChange_emitsAndKeepsTheCurrentAuditor() public {
+        uint48 effectiveAt = uint48(block.timestamp) + AUDITOR_CHANGE_DELAY;
         vm.expectEmit(true, true, true, true, address(supplyController));
-        emit ISupplyController.AuditorChanged(auditor, outsider, admin);
-        supplyController.setAuditor(outsider);
-        assertEq(supplyController.auditor(), outsider);
+        emit ISupplyController.AuditorChangeScheduled(auditor, outsider, effectiveAt);
+        _schedule(outsider);
+        _assertPending(outsider, effectiveAt);
+        assertEq(supplyController.auditor(), auditor);
 
-        // Reject the old auditor's signature
+        // The scheduled auditor cannot sign yet; the current one still can
+        ISupplyController.MintAttestation memory early = _mintAttestation(outsider, 1 ether, "REC-1", 1);
+        bytes memory earlySig = _signMint(early, OUTSIDER_PK);
+        vm.expectRevert(abi.encodeWithSelector(ISupplyController.WrongAuditor.selector, auditor, outsider));
+        supplyController.mint(early, earlySig);
+        _assertMintUntouched(early);
+
+        ISupplyController.MintAttestation memory current = _mintAttestation(auditor, 1 ether, "REC-1", 1);
+        supplyController.mint(current, _signMint(current, AUDITOR_PK));
+        assertEq(token.balanceOf(address(vault)), 1 ether);
+    }
+
+    function test_scheduleAuditorChange_replacementCancelsAndRestartsTheDelay() public {
+        _schedule(outsider);
+        vm.warp(block.timestamp + AUDITOR_CHANGE_DELAY - 1);
+
+        uint48 effectiveAt = uint48(block.timestamp) + AUDITOR_CHANGE_DELAY;
+        vm.expectEmit(true, true, true, true, address(supplyController));
+        emit ISupplyController.AuditorChangeCancelled(outsider);
+        vm.expectEmit(true, true, true, true, address(supplyController));
+        emit ISupplyController.AuditorChangeScheduled(auditor, investor, effectiveAt);
+        _schedule(investor);
+        _assertPending(investor, effectiveAt);
+
+        // The first schedule's deadline no longer counts
+        vm.warp(block.timestamp + 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(ISupplyController.AuditorChangeNotReady.selector, effectiveAt, block.timestamp)
+        );
+        supplyController.acceptAuditorChange();
+    }
+
+    function test_acceptAuditorChange_revertsUntilTheDelayPasses() public {
+        vm.expectRevert(ISupplyController.NoPendingAuditorChange.selector);
+        supplyController.acceptAuditorChange();
+
+        uint48 effectiveAt = _schedule(outsider);
+        vm.warp(effectiveAt - 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(ISupplyController.AuditorChangeNotReady.selector, effectiveAt, block.timestamp)
+        );
+        supplyController.acceptAuditorChange();
+        assertEq(supplyController.auditor(), auditor);
+    }
+
+    function test_acceptAuditorChange_byAnyoneAtTheDeadline() public {
+        vm.warp(_schedule(outsider));
+        vm.expectEmit(true, true, true, true, address(supplyController));
+        emit ISupplyController.AuditorChanged(auditor, outsider, investor);
+        vm.prank(investor);
+        supplyController.acceptAuditorChange();
+        assertEq(supplyController.auditor(), outsider);
+        _assertPending(address(0), 0);
+
+        vm.expectRevert(ISupplyController.NoPendingAuditorChange.selector);
+        supplyController.acceptAuditorChange();
+    }
+
+    function test_acceptAuditorChange_retiresUnexpiredSignatures() public {
         ISupplyController.MintAttestation memory a = _mintAttestation(auditor, 1 ether, "REC-1", 1);
+        a.validUntil = uint64(block.timestamp + 365 days);
         bytes memory sig = _signMint(a, AUDITOR_PK);
+        _rotateAuditor(outsider);
+
         vm.expectRevert(abi.encodeWithSelector(ISupplyController.WrongAuditor.selector, outsider, auditor));
         supplyController.mint(a, sig);
         _assertMintUntouched(a);
+
+        ISupplyController.MintAttestation memory b = _mintAttestation(outsider, 1 ether, "REC-1", 1);
+        supplyController.mint(b, _signMint(b, OUTSIDER_PK));
+        assertEq(token.balanceOf(address(vault)), 1 ether);
+    }
+
+    function test_cancelAuditorChange() public {
+        vm.prank(admin);
+        vm.expectRevert(ISupplyController.NoPendingAuditorChange.selector);
+        supplyController.cancelAuditorChange();
+
+        uint48 effectiveAt = _schedule(outsider);
+        _expectNotAdmin(outsider);
+        vm.prank(outsider);
+        supplyController.cancelAuditorChange();
+
+        // Still possible after the delay, until someone accepts
+        vm.warp(effectiveAt + 1);
+        vm.expectEmit(true, true, true, true, address(supplyController));
+        emit ISupplyController.AuditorChangeCancelled(outsider);
+        vm.prank(admin);
+        supplyController.cancelAuditorChange();
+        _assertPending(address(0), 0);
+        assertEq(supplyController.auditor(), auditor);
+
+        vm.expectRevert(ISupplyController.NoPendingAuditorChange.selector);
+        supplyController.acceptAuditorChange();
+    }
+
+    function test_auditorChange_worksWhilePaused() public {
+        vm.prank(admin);
+        token.pause();
+        _schedule(investor);
+        vm.prank(admin);
+        supplyController.cancelAuditorChange();
+        _rotateAuditor(outsider);
+        assertEq(supplyController.auditor(), outsider);
+        assertTrue(token.paused());
+    }
+
+    function test_auditorChange_zeroDelayAcceptsImmediately() public {
+        SupplyController instant =
+            new SupplyController(address(token), address(vault), PROFILE_DIGEST, auditor, admin, 0, 0);
+        vm.prank(admin);
+        instant.scheduleAuditorChange(outsider);
+        instant.acceptAuditorChange();
+        assertEq(instant.auditor(), outsider);
     }
 
     function test_constructor_zeroTokenReverts() public {
         vm.expectRevert(SupplyController.ZeroAddress.selector);
-        new SupplyController(address(0), address(vault), PROFILE_DIGEST, auditor, admin, 0);
+        new SupplyController(address(0), address(vault), PROFILE_DIGEST, auditor, admin, 0, 0);
     }
 
     function test_constructor_zeroVaultReverts() public {
         vm.expectRevert(SupplyController.ZeroAddress.selector);
-        new SupplyController(address(token), address(0), PROFILE_DIGEST, auditor, admin, 0);
+        new SupplyController(address(token), address(0), PROFILE_DIGEST, auditor, admin, 0, 0);
     }
 }

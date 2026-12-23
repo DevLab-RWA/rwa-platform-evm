@@ -322,6 +322,11 @@ func run() error {
 		return fmt.Errorf("burn: %w", err)
 	}
 
+	step("auditor change and disclosure URI: schedule, observe both in the API, cancel")
+	if err := auditorChangeLifecycle(ctx, api, chain, cfg, deployerKey, investorAddr); err != nil {
+		return fmt.Errorf("auditor change: %w", err)
+	}
+
 	step("buy")
 	if err := buy(ctx, api, chain, cfg, investorKey, investorAddr); err != nil {
 		return fmt.Errorf("buy: %w", err)
@@ -777,12 +782,16 @@ type projectResponse struct {
 		QuoteToken        string `json:"quoteToken"`
 		IncomeDistributor string `json:"incomeDistributor"`
 	} `json:"addresses"`
-	Auditor          string  `json:"auditor"`
-	Version          string  `json:"version"`
-	MinPurchaseQuote *string `json:"minPurchaseQuote"`
-	StrategyKind     string  `json:"strategyKind"`
-	ForwardPriced    *bool   `json:"forwardPriced"`
-	Oracle           *struct {
+	Auditor                   string  `json:"auditor"`
+	AuditorChangeDelay        *int64  `json:"auditorChangeDelay"`
+	PendingAuditor            string  `json:"pendingAuditor"`
+	PendingAuditorEffectiveAt int64   `json:"pendingAuditorEffectiveAt"`
+	DisclosureURI             string  `json:"disclosureUri"`
+	Version                   string  `json:"version"`
+	MinPurchaseQuote          *string `json:"minPurchaseQuote"`
+	StrategyKind              string  `json:"strategyKind"`
+	ForwardPriced             *bool   `json:"forwardPriced"`
+	Oracle                    *struct {
 		DealingCutoff *int64 `json:"dealingCutoff"`
 	} `json:"oracle"`
 	RolesByContract   map[string]map[string][]string `json:"rolesByContract"`
@@ -794,7 +803,7 @@ type projectResponse struct {
 	} `json:"adminDelayChanges"`
 }
 
-// checkV3ProjectFields checks GET /api/v1/project's rwa-v3 and rwa-v4 fields, polling for
+// checkV3ProjectFields checks GET /api/v1/project's rwa-v3 to rwa-v5 fields, polling for
 // the security projection's 15-second refresh
 func checkV3ProjectFields(api *apiClient, incomeManager common.Address) error {
 	var proj projectResponse
@@ -803,14 +812,17 @@ func checkV3ProjectFields(api *apiClient, incomeManager common.Address) error {
 		if err := api.getJSON("/api/v1/project", "", &proj); err != nil {
 			return false, err
 		}
-		if proj.Version != "rwa-v4" {
-			return false, fmt.Errorf("GET /api/v1/project: version = %q, want rwa-v4", proj.Version)
+		if proj.Version != "rwa-v5" {
+			return false, fmt.Errorf("GET /api/v1/project: version = %q, want rwa-v5", proj.Version)
 		}
 		if proj.MinPurchaseQuote == nil {
 			return false, fmt.Errorf("GET /api/v1/project: minPurchaseQuote is missing for an rwa-v3 project")
 		}
 		if !common.IsHexAddress(proj.Addresses.IncomeDistributor) || common.HexToAddress(proj.Addresses.IncomeDistributor) == (common.Address{}) {
 			return false, fmt.Errorf("GET /api/v1/project: addresses.incomeDistributor = %q, want the deployed distributor", proj.Addresses.IncomeDistributor)
+		}
+		if proj.AuditorChangeDelay == nil || *proj.AuditorChangeDelay != auditorChangeDelay {
+			return false, fmt.Errorf("GET /api/v1/project: auditorChangeDelay = %v, want %d", proj.AuditorChangeDelay, auditorChangeDelay)
 		}
 		if proj.StrategyKind != "Fixed" {
 			// strategyKind is probed from the chain once the sales service is wired
@@ -850,8 +862,8 @@ func deployProject(ctx context.Context, api *apiClient, chain *chainClient, cfg 
 	if err := api.getJSON("/api/v1/config", "", &boot); err != nil {
 		return fmt.Errorf("GET /api/v1/config: %w", err)
 	}
-	if boot.FactoryVersion != "rwa-v4" {
-		return fmt.Errorf("GET /api/v1/config: factoryVersion = %q, want rwa-v4 (the version() read from the deployed factory)", boot.FactoryVersion)
+	if boot.FactoryVersion != "rwa-v5" {
+		return fmt.Errorf("GET /api/v1/config: factoryVersion = %q, want rwa-v5 (the version() read from the deployed factory)", boot.FactoryVersion)
 	}
 	if !common.IsHexAddress(boot.FactoryAddress) || common.HexToAddress(boot.FactoryAddress) == (common.Address{}) {
 		return fmt.Errorf("GET /api/v1/config returned no factory address (got %q)", boot.FactoryAddress)
@@ -887,6 +899,7 @@ func deployProject(ctx context.Context, api *apiClient, chain *chainClient, cfg 
 		IncomeManager:                deployerAddr,
 		Treasury:                     deployerAddr,
 		AdminTransferDelay:           big.NewInt(0),
+		AuditorChangeDelay:           big.NewInt(auditorChangeDelay),
 	}
 	data, err := bindings.NewFactory().PackDeploy(config)
 	if err != nil {
@@ -1389,6 +1402,64 @@ func hexToBytes32Local(s string) ([32]byte, error) {
 
 func hexBytesLocal(s string) ([]byte, error) {
 	return hex.DecodeString(strings.TrimPrefix(s, "0x"))
+}
+
+// auditorChangeDelay is the deployed SupplyController's auditor change delay in seconds
+const auditorChangeDelay int64 = 3600
+
+// auditorChangeLifecycle schedules an auditor change, requires the chain to refuse an early
+// acceptance, and follows the schedule, the disclosure URI and the cancellation through
+// GET /api/v1/project. contracts/script/e2e.sh covers acceptance after the delay.
+func auditorChangeLifecycle(ctx context.Context, api *apiClient, chain *chainClient, cfg config, adminKey *ecdsa.PrivateKey, next common.Address) error {
+	const uri = "ipfs://e2e-disclosure"
+	controller, disclosure := bindings.NewSupplyController(), bindings.NewDisclosure()
+	schedule, err := controller.PackScheduleAuditorChange(next)
+	if err != nil {
+		return err
+	}
+	if _, err := chain.sendTx(ctx, adminKey, cfg.supplyCtrlAddr, schedule); err != nil {
+		return fmt.Errorf("scheduleAuditorChange: %w", err)
+	}
+	accept, err := controller.PackAcceptAuditorChange()
+	if err != nil {
+		return err
+	}
+	if _, err := chain.call(ctx, cfg.supplyCtrlAddr, accept); err == nil {
+		return fmt.Errorf("acceptAuditorChange succeeded before the delay passed")
+	}
+	setURI, err := disclosure.ABI.Pack("setDisclosureURI", uri)
+	if err != nil {
+		return err
+	}
+	if _, err := chain.sendTx(ctx, adminKey, cfg.tokenAddr, setURI); err != nil {
+		return fmt.Errorf("setDisclosureURI: %w", err)
+	}
+	if err := poll("the project to show the scheduled auditor and the disclosure URI", 90*time.Second, 3*time.Second, func() (bool, error) {
+		var proj projectResponse
+		if err := api.getJSON("/api/v1/project", "", &proj); err != nil {
+			return false, err
+		}
+		if !strings.EqualFold(proj.Auditor, cfg.auditorAddr.Hex()) {
+			return false, fmt.Errorf("auditor = %q changed before acceptance", proj.Auditor)
+		}
+		return strings.EqualFold(proj.PendingAuditor, next.Hex()) && proj.PendingAuditorEffectiveAt > 0 && proj.DisclosureURI == uri, nil
+	}); err != nil {
+		return err
+	}
+	cancel, err := controller.ABI.Pack("cancelAuditorChange")
+	if err != nil {
+		return err
+	}
+	if _, err := chain.sendTx(ctx, adminKey, cfg.supplyCtrlAddr, cancel); err != nil {
+		return fmt.Errorf("cancelAuditorChange: %w", err)
+	}
+	return poll("the project to drop the cancelled auditor change", 90*time.Second, 3*time.Second, func() (bool, error) {
+		var proj projectResponse
+		if err := api.getJSON("/api/v1/project", "", &proj); err != nil {
+			return false, err
+		}
+		return proj.PendingAuditor == "" && proj.PendingAuditorEffectiveAt == 0, nil
+	})
 }
 
 func waitRecordMinted(api *apiClient, cfg config, recordID string) error {

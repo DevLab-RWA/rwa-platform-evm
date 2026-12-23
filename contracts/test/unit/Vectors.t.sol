@@ -101,6 +101,7 @@ contract VectorsTest is Test {
             VECTOR_PROFILE_DIGEST,
             VECTOR_DEPLOYER, // auditor == vector auditor
             makeAddr("admin"),
+            0,
             0
         );
         assertEq(address(sc), VERIFYING_CONTRACT, "SupplyController must land at the vector's verifyingContract");

@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { decodeFunctionData, zeroAddress } from "viem";
-import { rwaFactoryAbi, rwaFactoryV3Abi, rwaFactoryV4Abi } from "./abis";
 import {
+  rwaFactoryAbi,
+  rwaFactoryV3Abi,
+  rwaFactoryV4Abi,
+  rwaFactoryV5Abi,
+} from "./abis";
+import {
+  auditorChangeDelayProblem,
   buildProjectConfigV3,
   buildProjectConfigV4,
+  buildProjectConfigV5,
   dealingCutoffProblem,
   parseFactoryVersion,
   type DeployValuesV3,
@@ -13,6 +20,7 @@ import { deployCalldata, type ProjectConfigInput } from "./wallet";
 import {
   V3_ORACLE_DEPLOY_CALLDATA,
   V4_ORACLE_DEPLOY_CALLDATA,
+  V5_ORACLE_DEPLOY_CALLDATA,
 } from "../test/deployGoldens";
 
 // Digits only, so the checksummed form viem decodes equals the input
@@ -67,13 +75,14 @@ function build(v: DeployValuesV3) {
 }
 
 describe("parseFactoryVersion", () => {
-  it("accepts only the three supported versions", () => {
+  it("accepts only the supported versions", () => {
     expect(parseFactoryVersion("rwa-v2")).toBe("rwa-v2");
     expect(parseFactoryVersion("rwa-v3")).toBe("rwa-v3");
     expect(parseFactoryVersion("rwa-v4")).toBe("rwa-v4");
     expect(parseFactoryVersion("")).toBeNull();
     expect(parseFactoryVersion(undefined)).toBeNull();
-    expect(parseFactoryVersion("rwa-v5")).toBeNull();
+    expect(parseFactoryVersion("rwa-v5")).toBe("rwa-v5");
+    expect(parseFactoryVersion("rwa-v6")).toBeNull();
   });
 });
 
@@ -436,5 +445,46 @@ describe("dealingCutoffProblem", () => {
     expect(dealingCutoffProblem(100_000n, 100_000, 200_000)).toMatch(
       /redemption timeout \(100000 s\).*purchase timeout \(200000 s\)/,
     );
+  });
+});
+
+describe("buildProjectConfigV5 auditor change delay", () => {
+  const buildV5 = (auditorChangeDelay: number, chainId = 1) =>
+    buildProjectConfigV5(
+      { ...GOLDEN_ORACLE_V4, auditorChangeDelay },
+      { ...CTX, chainId },
+    );
+
+  it("encodes to the exact bytes of the rwa-v5 factory and round-trips", () => {
+    const built = buildV5(864_000);
+    if (!("config" in built)) throw new Error(built.error);
+    const data = deployCalldata(built.config);
+    expect(data).toBe(V5_ORACLE_DEPLOY_CALLDATA);
+    const { args } = decodeFunctionData({ abi: rwaFactoryV5Abi, data });
+    expect(args[0]).toEqual(built.config);
+  });
+
+  it("still applies the rwa-v4 checks", () => {
+    const r = buildProjectConfigV5(
+      { ...GOLDEN_ORACLE_V4, dealingCutoff: "0", auditorChangeDelay: 1 },
+      { ...CTX, chainId: 1 },
+    );
+    expect("error" in r).toBe(true);
+  });
+
+  it.each([
+    [1, 1, null],
+    [90 * DAY, 1, null],
+    [90 * DAY + 1, 1, /up to 7776000/],
+    [-1, 1, /whole number/],
+    [1.5, 1, /whole number/],
+    [Number.NaN, 1, /whole number/],
+    [0, 1, /without notice/],
+    [0, 31337, null],
+  ])("delay %s on chain %s", (seconds, chainId, message) => {
+    const problem = auditorChangeDelayProblem(seconds, chainId);
+    if (message === null) expect(problem).toBeNull();
+    else expect(problem).toMatch(message);
+    expect("config" in buildV5(seconds, chainId)).toBe(message === null);
   });
 });

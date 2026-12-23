@@ -20,7 +20,8 @@ import (
 
 // ReconcileSecurity rebuilds models.Project.Security from the verified deploy baseline
 // and surviving chain_events, never the previous projection. It folds pause,
-// auditor/treasury rotations, strategy/prices, freezes/forced transfers, roles,
+// auditor/treasury rotations, scheduled auditor changes, the disclosure URI, strategy/prices,
+// freezes/forced transfers, roles,
 // admin-transfer schedules/cancellations and admin delay changes.
 //
 // Replay reflects indexer rollbacks; role set operations work with or without indexed
@@ -84,6 +85,14 @@ func foldSecurity(ctx context.Context, chainEvents repository.ChainEventReposito
 		} else if ok {
 			state.Auditor = v
 		}
+		if state.PendingAuditor, state.PendingAuditorEffectiveAt, err = pendingAuditor(ctx, chainEvents, chainID, a.SupplyController); err != nil {
+			return nil, err
+		}
+	}
+	if ev, err := latestEvent(ctx, chainEvents, chainID, a.Token, "DisclosureURIUpdated"); err != nil {
+		return nil, err
+	} else if ev != nil {
+		state.DisclosureURI, _ = ev.Data["uri"].(string) // empty when the admin withdrew it
 	}
 	if a.Vault != "" {
 		if v, ok, err := latestAddressField(ctx, chainEvents, chainID, a.Vault, "TreasuryChanged", "newTreasury"); err != nil {
@@ -184,6 +193,30 @@ func foldSecurity(ctx context.Context, chainEvents repository.ChainEventReposito
 	}
 
 	return state, nil
+}
+
+// pendingAuditor returns the scheduled auditor and its Unix acceptance time, or zero values when
+// the latest surviving schedule was accepted, cancelled or never made
+func pendingAuditor(ctx context.Context, chainEvents repository.ChainEventRepository, chainID int64, controller string) (string, int64, error) {
+	scheduled, err := latestEvent(ctx, chainEvents, chainID, controller, "AuditorChangeScheduled")
+	if err != nil || scheduled == nil {
+		return "", 0, err
+	}
+	for _, name := range []string{"AuditorChangeCancelled", "AuditorChanged"} {
+		closed, err := latestEvent(ctx, chainEvents, chainID, controller, name)
+		if err != nil {
+			return "", 0, err
+		}
+		if closed != nil && earlier(scheduled, closed) {
+			return "", 0, nil
+		}
+	}
+	pending, _ := scheduled.Data["pending"].(string)
+	effectiveAt, err := strconv.ParseInt(fmt.Sprint(scheduled.Data["effectiveAt"]), 10, 64)
+	if err != nil || !common.IsHexAddress(pending) {
+		return "", 0, fmt.Errorf("project: AuditorChangeScheduled event %s/%d is malformed", scheduled.TxHash, scheduled.LogIndex)
+	}
+	return common.HexToAddress(pending).Hex(), effectiveAt, nil
 }
 
 // latestAdminDelayChange returns c's latest uncancelled delay change, or nil.

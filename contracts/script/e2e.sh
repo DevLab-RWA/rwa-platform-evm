@@ -28,6 +28,8 @@ fi
 
 # Default to the factory's minimum one-day redemption timeout; cast rpc advances chain time
 export REDEMPTION_TIMEOUT="${REDEMPTION_TIMEOUT:-86400}"
+# The deploy script defaults to no delay on chain 31337; step 4 needs one to wait out
+export AUDITOR_CHANGE_DELAY="${AUDITOR_CHANGE_DELAY:-3600}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 CONTRACTS_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -186,5 +188,26 @@ fi
 expect_eq "escrow RWA balance after cancel" "$(onchain_uint "${TOKEN}" 'balanceOf(address)(uint256)' "${ESCROW}")" "0"
 expect_eq "token totalSupply after cancel" "$(onchain_uint "${TOKEN}" 'totalSupply()(uint256)')" "960000000000000000000"
 echo "timeout -> cancel branch PASSED."
-echo "E2E flow PASSED (required flow + income + timeout->cancel)."
+
+# Step 4: auditor change through the schedule, with anvil accounts 0 (admin) and 1 (new auditor)
+echo "Changing the auditor through the schedule ..."
+ADMIN_KEY="${DEPLOYER_PK:-0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}"
+NEW_AUDITOR="0x70997970C51812dc3A010C7d01b50e0d17dc79C8"
+old_auditor="$(onchain_uint "${SUPPLY_CONTROLLER}" 'auditor()(address)')"
+cast send "${SUPPLY_CONTROLLER}" 'scheduleAuditorChange(address)' "${NEW_AUDITOR}" \
+    --private-key "${ADMIN_KEY}" --rpc-url "${RPC_URL}" >/dev/null
+expect_eq "pending auditor" "$(onchain_uint "${SUPPLY_CONTROLLER}" 'pendingAuditor()(address)')" "${NEW_AUDITOR}"
+if cast call "${SUPPLY_CONTROLLER}" 'acceptAuditorChange()' --rpc-url "${RPC_URL}" >/dev/null 2>&1; then
+    echo "acceptAuditorChange succeeded before the delay passed" >&2
+    exit 1
+fi
+expect_eq "auditor before the delay" "$(onchain_uint "${SUPPLY_CONTROLLER}" 'auditor()(address)')" "${old_auditor}"
+cast rpc evm_increaseTime $((AUDITOR_CHANGE_DELAY + 1)) --rpc-url "${RPC_URL}" >/dev/null
+cast rpc evm_mine --rpc-url "${RPC_URL}" >/dev/null
+cast send "${SUPPLY_CONTROLLER}" 'acceptAuditorChange()' --private-key "${ADMIN_KEY}" --rpc-url "${RPC_URL}" >/dev/null
+expect_eq "auditor after the delay" "$(onchain_uint "${SUPPLY_CONTROLLER}" 'auditor()(address)')" "${NEW_AUDITOR}"
+expect_eq "pending auditor after acceptance" "$(onchain_uint "${SUPPLY_CONTROLLER}" 'pendingAuditor()(address)')" \
+    "0x0000000000000000000000000000000000000000"
+echo "auditor change PASSED."
+echo "E2E flow PASSED (required flow + income + timeout->cancel + auditor change)."
 exit 0

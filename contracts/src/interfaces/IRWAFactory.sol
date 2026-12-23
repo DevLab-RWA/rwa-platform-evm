@@ -47,6 +47,8 @@ interface IRWAFactory {
         address treasury;
         // Governance
         uint48 adminTransferDelay;
+        // Wait between scheduling and accepting an auditor change; at most 90 days, fixed at deployment
+        uint48 auditorChangeDelay;
     }
 
     struct Deployment {

@@ -22,10 +22,11 @@ import {
 /// @dev Delegatecalls stateless helpers to preserve factory-owned bootstrap wiring while
 ///      splitting creation code below the EIP-170 runtime limit; see ComplianceTokenDeployer
 contract RWAFactory is IRWAFactory {
-    string private constant VERSION = "rwa-v4";
+    string private constant VERSION = "rwa-v5";
 
     uint64 private constant MIN_TIMEOUT = 1 days;
     uint64 private constant MAX_TIMEOUT = 365 days;
+    uint48 private constant MAX_AUDITOR_CHANGE_DELAY = 90 days;
     uint8 private constant MAX_DECIMALS = 36;
 
     address public immutable complianceTokenDeployer;
@@ -192,6 +193,7 @@ contract RWAFactory is IRWAFactory {
         if (config.incomeManager == address(0)) revert InvalidConfig("incomeManager");
         if (config.treasury == address(0)) revert InvalidConfig("treasury");
         if (config.decimals > MAX_DECIMALS) revert InvalidConfig("decimals");
+        if (config.auditorChangeDelay > MAX_AUDITOR_CHANGE_DELAY) revert InvalidConfig("auditorChangeDelay");
         if (config.strategyKind == StrategyKind.Fixed) {
             if (config.pricer == address(0)) revert InvalidConfig("pricer");
             if (config.purchasePricePerWholeToken == 0) {

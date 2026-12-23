@@ -23,8 +23,12 @@ contract SupplyController is ISupplyController, EIP712, AccessControlEnumerableA
     address public immutable token;
     address public immutable vault;
     bytes32 public immutable profileDigest;
+    uint48 public immutable auditorChangeDelay;
 
     address private _auditor;
+
+    address public pendingAuditor;
+    uint48 public pendingAuditorEffectiveAt;
 
     mapping(uint256 nonce => bool used) public nonceUsed;
     mapping(bytes32 recordKey => bool used) public recordKeyUsed;
@@ -38,7 +42,8 @@ contract SupplyController is ISupplyController, EIP712, AccessControlEnumerableA
         bytes32 profileDigest_,
         address auditor_,
         address admin,
-        uint48 adminTransferDelay
+        uint48 adminTransferDelay,
+        uint48 auditorChangeDelay_
     ) EIP712("RWA-Supply-Attestation", "1") AccessControlEnumerableAdminRules(adminTransferDelay, admin) {
         if (auditor_ == address(0)) revert ZeroAddressAuditor();
         if (token_ == address(0) || vault_ == address(0)) revert ZeroAddress();
@@ -46,6 +51,7 @@ contract SupplyController is ISupplyController, EIP712, AccessControlEnumerableA
         vault = vault_;
         profileDigest = profileDigest_;
         _auditor = auditor_;
+        auditorChangeDelay = auditorChangeDelay_;
     }
 
     function mint(MintAttestation calldata attestation, bytes calldata signature) external {
@@ -145,11 +151,38 @@ contract SupplyController is ISupplyController, EIP712, AccessControlEnumerableA
         );
     }
 
-    function setAuditor(address newAuditor) external onlyRole(DEFAULT_ADMIN_ROLE) {
+    /// @dev Works while paused, so a stolen auditor key can be replaced with supply operations stopped
+    function scheduleAuditorChange(address newAuditor) external onlyRole(DEFAULT_ADMIN_ROLE) {
         if (newAuditor == address(0)) revert ZeroAddressAuditor();
+        if (newAuditor == _auditor) revert AuditorUnchanged(newAuditor);
+        address replaced = pendingAuditor;
+        if (replaced != address(0)) emit AuditorChangeCancelled(replaced);
+        uint48 effectiveAt = uint48(block.timestamp) + auditorChangeDelay;
+        pendingAuditor = newAuditor;
+        pendingAuditorEffectiveAt = effectiveAt;
+        emit AuditorChangeScheduled(_auditor, newAuditor, effectiveAt);
+    }
+
+    /// @dev Permissionless: the admin already authorized the change when scheduling it
+    function acceptAuditorChange() external {
+        address next = pendingAuditor;
+        if (next == address(0)) revert NoPendingAuditorChange();
+        uint48 effectiveAt = pendingAuditorEffectiveAt;
+        // slither-disable-next-line timestamp
+        if (block.timestamp < effectiveAt) revert AuditorChangeNotReady(effectiveAt, block.timestamp);
         address previous = _auditor;
-        _auditor = newAuditor;
-        emit AuditorChanged(previous, newAuditor, msg.sender);
+        _auditor = next;
+        delete pendingAuditor;
+        delete pendingAuditorEffectiveAt;
+        emit AuditorChanged(previous, next, msg.sender);
+    }
+
+    function cancelAuditorChange() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        address cancelled = pendingAuditor;
+        if (cancelled == address(0)) revert NoPendingAuditorChange();
+        delete pendingAuditor;
+        delete pendingAuditorEffectiveAt;
+        emit AuditorChangeCancelled(cancelled);
     }
 
     function auditor() external view returns (address) {
