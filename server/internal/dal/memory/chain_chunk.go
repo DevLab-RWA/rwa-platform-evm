@@ -4,7 +4,7 @@ import (
 	"context"
 	"sync"
 
-	"github.com/rwa-platform/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
 )
 
 // --- indexer atomic chunk commit ---

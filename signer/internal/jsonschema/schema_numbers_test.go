@@ -5,7 +5,7 @@ import (
 	"math/big"
 	"testing"
 
-	"github.com/rwa-platform/signer/internal/canonical"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/canonical"
 )
 
 // valueKey must give two values one key exactly when the dialect treats them as equal

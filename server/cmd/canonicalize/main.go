@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/rwa-platform/server/internal/auditpkg"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditpkg"
 )
 
 func main() {

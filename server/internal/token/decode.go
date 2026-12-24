@@ -4,18 +4,22 @@
 package token
 
 import (
+	"strings"
+	"unicode/utf8"
+
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 )
 
 // EventNames lists RWAToken events consumed by project security and income snapshots
-var EventNames = []string{"Frozen", "ForcedTransfer", "Transfer"}
+var EventNames = []string{"Frozen", "ForcedTransfer", "Transfer", "DisclosureURIUpdated"}
 
 // Parsed once: DecodeLog runs for every token Transfer the indexer ingests
 var (
-	rwaToken = bindings.NewRWAToken()
-	erc20    = bindings.NewERC20()
+	rwaToken   = bindings.NewRWAToken()
+	erc20      = bindings.NewERC20()
+	disclosure = bindings.NewDisclosure()
 )
 
 // DecodeLog is an indexer.EventDecoder for RWAToken Transfer and ERC-7943 events, with
@@ -49,6 +53,13 @@ func DecodeLog(log types.Log) (string, map[string]any, error) {
 			"to":     ev.To.Hex(),
 			"amount": ev.Amount.String(),
 		}, nil
+	case disclosure.EventID("DisclosureURIUpdated"):
+		uri, err := disclosure.UnpackDisclosureURIUpdated(log.Data)
+		if err != nil {
+			return "", nil, err
+		}
+		// Solidity strings may hold any bytes; storage and JSON need valid UTF-8
+		return "DisclosureURIUpdated", map[string]any{"uri": strings.ToValidUTF8(uri, string(utf8.RuneError))}, nil
 	default:
 		return "unknown", map[string]any{"topic0": log.Topics[0].Hex()}, nil
 	}

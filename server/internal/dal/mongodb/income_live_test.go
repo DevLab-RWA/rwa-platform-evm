@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
 )
 
 // TestLiveIncomeRepositoriesContract mirrors the memory test: preparations are created once

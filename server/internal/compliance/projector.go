@@ -8,8 +8,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/models"
-	"github.com/rwa-platform/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
 )
 
 // statusNames maps the on-chain uint8 ComplianceStatus encoding

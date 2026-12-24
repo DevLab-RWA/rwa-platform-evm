@@ -6,8 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/rwa-platform/server/internal/api/dto"
-	"github.com/rwa-platform/server/internal/sales"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/sales"
 )
 
 // getInventory implements GET /api/v1/sales/inventory (operationId

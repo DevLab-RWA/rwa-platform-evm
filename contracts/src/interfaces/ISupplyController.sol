@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 /// @title ISupplyController
@@ -53,6 +53,10 @@ interface ISupplyController {
 
     event AuditorChanged(address indexed previousAuditor, address indexed newAuditor, address indexed caller);
 
+    event AuditorChangeScheduled(address indexed current, address indexed pending, uint48 effectiveAt);
+
+    event AuditorChangeCancelled(address indexed pending);
+
     error ProjectPaused();
     error WrongAuditor(address expected, address provided);
     error WrongProfileDigest(bytes32 expected, bytes32 provided);
@@ -65,14 +69,35 @@ interface ISupplyController {
     error InvalidSignature();
     error InsufficientVaultInventory(uint256 amount, uint256 balance);
     error ZeroAddressAuditor();
+    error AuditorUnchanged(address auditor);
+    error NoPendingAuditorChange();
+    error AuditorChangeNotReady(uint48 effectiveAt, uint256 nowTs);
 
     function mint(MintAttestation calldata attestation, bytes calldata signature) external;
 
     function burn(BurnAttestation calldata attestation, bytes calldata signature) external;
 
-    function setAuditor(address newAuditor) external;
+    /// @notice Announces an auditor change that can be accepted after `auditorChangeDelay`; admin-only
+    /// @dev Replaces an already scheduled change and restarts the delay
+    function scheduleAuditorChange(address newAuditor) external;
 
+    /// @notice Applies a scheduled auditor change once its delay has passed; callable by anyone
+    function acceptAuditorChange() external;
+
+    /// @notice Withdraws a scheduled auditor change; admin-only
+    function cancelAuditorChange() external;
+
+    /// @notice Auditor whose signatures mint and burn accept now
     function auditor() external view returns (address);
+
+    /// @notice Seconds between scheduling and accepting an auditor change; fixed at deployment
+    function auditorChangeDelay() external view returns (uint48);
+
+    /// @notice Scheduled auditor, or zero when no change is scheduled
+    function pendingAuditor() external view returns (address);
+
+    /// @notice Earliest time the scheduled change can be accepted, or zero when none is scheduled
+    function pendingAuditorEffectiveAt() external view returns (uint48);
 
     function profileDigest() external view returns (bytes32);
 

@@ -6,7 +6,7 @@ import (
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
-	"github.com/rwa-platform/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
 )
 
 // operandFor extracts the first $or branch's $gt/$lt operand for sort-value assertions

@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/rwa-platform/server/internal/auditpkg"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditpkg"
 )
 
 func TestFakeClientCIDMatchesAuditpkgConvention(t *testing.T) {

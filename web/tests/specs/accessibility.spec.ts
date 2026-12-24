@@ -88,6 +88,21 @@ test("/admin/security with an rwa-v3 oracle project has no axe violations", asyn
   await expectNoAxeViolations(page);
 });
 
+test("/admin/security with an rwa-v5 project and a scheduled auditor change has no axe violations", async ({
+  page,
+  api,
+}) => {
+  api.project.version = "rwa-v5";
+  api.project.auditorChangeDelay = 604_800;
+  api.project.pendingAuditor = `0x${"12".repeat(20)}`;
+  api.project.pendingAuditorEffectiveAt = Math.floor(Date.now() / 1000) + 86_400;
+  api.project.disclosureUri = "https://example.com/disclosure";
+  await page.goto("/admin/security");
+  await expectScreenLoaded(page, "Security");
+  await expect(page.getByRole("heading", { name: "Disclosure" })).toBeVisible();
+  await expectNoAxeViolations(page);
+});
+
 test("/admin/inventory-sales with an rwa-v4 forward-priced project and an open order has no axe violations", async ({
   page,
   api,

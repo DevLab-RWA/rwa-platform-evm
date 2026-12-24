@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 import {Vm} from "forge-std/Vm.sol";
@@ -19,7 +19,7 @@ import {FixedPriceStrategy} from "../../src/pricing/FixedPriceStrategy.sol";
 
 contract RWAFactoryTest is TestBase {
     function test_version() public view {
-        assertEq(factory.version(), "rwa-v4");
+        assertEq(factory.version(), "rwa-v5");
     }
 
     function test_deploy_wiresAllAddressesConsistently() public view {
@@ -111,7 +111,7 @@ contract RWAFactoryTest is TestBase {
         assertEq(e, dep.redemptionEscrow);
         assertEq(strat, dep.strategy);
         assertEq(inc, dep.incomeDistributor);
-        assertEq(ver, "rwa-v4");
+        assertEq(ver, "rwa-v5");
         assertTrue(inc != address(0));
         assertEq(IncomeDistributor(inc).vault(), dep.vault);
     }
@@ -218,6 +218,19 @@ contract RWAFactoryTest is TestBase {
 
         cfg.redemptionTimeout = 365 days + 1;
         vm.expectRevert(abi.encodeWithSelector(IRWAFactory.InvalidConfig.selector, "redemptionTimeout"));
+        factory.deploy(cfg);
+    }
+
+    function test_deploy_auditorChangeDelayBounds() public {
+        IRWAFactory.ProjectConfig memory cfg = _defaultConfig();
+        cfg.auditorChangeDelay = 90 days;
+        assertEq(SupplyController(factory.deploy(cfg).supplyController).auditorChangeDelay(), 90 days);
+
+        cfg.auditorChangeDelay = 0;
+        assertEq(SupplyController(factory.deploy(cfg).supplyController).auditorChangeDelay(), 0);
+
+        cfg.auditorChangeDelay = 90 days + 1;
+        vm.expectRevert(abi.encodeWithSelector(IRWAFactory.InvalidConfig.selector, "auditorChangeDelay"));
         factory.deploy(cfg);
     }
 

@@ -15,8 +15,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/rwa-platform/server/internal/dal/repository"
-	"github.com/rwa-platform/server/internal/metrics"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/metrics"
 )
 
 // maxIdempotencyKeyBytes bounds caller-supplied header size to limit per-key storage

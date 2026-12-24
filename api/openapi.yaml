@@ -738,8 +738,8 @@ components:
           type: boolean
           description: >
             Whether the Vault's current strategy uses forward pricing. When true, clients use requestPurchase
-            instead of buy. Read for rwa-v4 projects; omitted before deployment, for rwa-v2 and rwa-v3, and
-            when the read fails.
+            instead of buy. Read for rwa-v4 and later projects; omitted before deployment, for rwa-v2 and
+            rwa-v3, and when the read fails.
         oracle:
           $ref: "#/components/schemas/OraclePrice"
         tokenUnit: { type: string }
@@ -749,6 +749,29 @@ components:
         addresses: { $ref: "#/components/schemas/Addresses" }
         paused: { type: boolean }
         auditor: { type: string }
+        auditorChangeDelay:
+          type: integer
+          format: int64
+          description: >
+            rwa-v5 only: seconds between scheduling an auditor change on the SupplyController and the
+            earliest acceptance, fixed at deployment (0 means none). Omitted for earlier versions, whose
+            admin replaces the auditor in one transaction.
+        pendingAuditor:
+          type: string
+          description: >
+            rwa-v5 only: scheduled auditor that nobody has accepted or cancelled yet; see securityStale. It
+            stays acceptable until accepted, replaced or cancelled. Omitted when none is scheduled.
+        pendingAuditorEffectiveAt:
+          type: integer
+          format: int64
+          description: >
+            Unix time in seconds from which any account can accept pendingAuditor; omitted without one.
+        disclosureUri:
+          type: string
+          description: >
+            rwa-v5 only: the token's disclosureURI(), set by the admin and not validated by the platform.
+            Treat it as untrusted text. Follows the ERC-8104 draft, which may change. Omitted when none is
+            published.
         treasury: { type: string }
         redemptionManager: { type: string }
         pendingAdmin:
@@ -934,7 +957,7 @@ components:
         factoryVersion:
           type: string
           description: >
-            Configured RWAFactory.version(); supported encodings are rwa-v2, rwa-v3 and rwa-v4. The first nonempty
+            Configured RWAFactory.version(); supported encodings are rwa-v2 to rwa-v5. The first nonempty
             result is cached; failed reads return empty and retry after 30 seconds. The console blocks
             deployment for empty or unsupported versions.
         projectId:

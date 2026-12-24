@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // TestAllTxStatusesUniqueAndComplete rejects duplicate or empty models.AllTxStatuses

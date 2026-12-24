@@ -3,7 +3,7 @@ package dto
 import (
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // BootstrapConfigResponse exposes the public chain ID, deployment factory address and
@@ -53,7 +53,16 @@ type ProjectResponse struct {
 	RedemptionManager string    `json:"redemptionManager"`
 	// PendingAdmin is the incoming DEFAULT_ADMIN of an in-progress two-step admin
 	// transfer, taken from Project.Security; empty when none is pending
-	PendingAdmin          string      `json:"pendingAdmin,omitempty"`
+	PendingAdmin string `json:"pendingAdmin,omitempty"`
+	// AuditorChangeDelay is the rwa-v5 wait in seconds between scheduling and accepting an
+	// auditor change; nil (omitted) for earlier versions, whose admin replaces it at once.
+	// PendingAuditor and PendingAuditorEffectiveAt (Unix seconds) describe a scheduled change.
+	AuditorChangeDelay        *int64 `json:"auditorChangeDelay,omitempty"`
+	PendingAuditor            string `json:"pendingAuditor,omitempty"`
+	PendingAuditorEffectiveAt int64  `json:"pendingAuditorEffectiveAt,omitempty"`
+	// DisclosureURI is the rwa-v5 token's issuer-set disclosureURI(); clients must treat it as
+	// untrusted text. Omitted when none is published.
+	DisclosureURI         string      `json:"disclosureUri,omitempty"`
 	FinalityConfirmations uint64      `json:"finalityConfirmations"`
 	BytecodeVerified      bool        `json:"bytecodeVerified"`
 	Roles                 RoleHolders `json:"roles,omitempty"`
@@ -230,6 +239,7 @@ func ToProjectResponse(p *models.Project, tokenUnit string, legal *models.LegalD
 		// Deploy-time values are the fallback until a projection exists
 		Paused:                       p.Paused,
 		Auditor:                      p.Auditor,
+		AuditorChangeDelay:           p.AuditorChangeDelay,
 		Treasury:                     p.Treasury,
 		RedemptionManager:            p.RedemptionManager,
 		FinalityConfirmations:        finalityConfirmations,
@@ -252,6 +262,9 @@ func ToProjectResponse(p *models.Project, tokenUnit string, legal *models.LegalD
 		resp.Treasury = s.Treasury
 		resp.RedemptionManager = s.RedemptionManager
 		resp.PendingAdmin = s.PendingAdmin
+		resp.PendingAuditor = s.PendingAuditor
+		resp.PendingAuditorEffectiveAt = s.PendingAuditorEffectiveAt
+		resp.DisclosureURI = s.DisclosureURI
 		for _, c := range s.AdminDelayChanges {
 			resp.AdminDelayChanges = append(resp.AdminDelayChanges, AdminDelayChange(c))
 		}

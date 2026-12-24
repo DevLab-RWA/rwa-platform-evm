@@ -8,9 +8,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/bindings"
-	"github.com/rwa-platform/server/internal/dal/memory"
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // 2^65 + 1, a uint80 round id that does not fit in 64 bits

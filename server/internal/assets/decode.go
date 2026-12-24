@@ -4,11 +4,11 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 )
 
 // EventNames are the SupplyController events DecodeLog decodes
-var EventNames = []string{"Minted", "Burned", "AuditorChanged"}
+var EventNames = []string{"Minted", "Burned", "AuditorChanged", "AuditorChangeScheduled", "AuditorChangeCancelled"}
 
 // DecodeLog is an indexer.EventDecoder for SupplyController logs. A log with no
 // topics, or whose first topic is not a known event, decodes as "unknown".
@@ -55,6 +55,22 @@ func DecodeLog(log types.Log) (string, map[string]any, error) {
 			data["caller"] = common.HexToAddress(log.Topics[3].Hex()).Hex()
 		}
 		return "AuditorChanged", data, nil
+	case controller.EventID("AuditorChangeScheduled"):
+		ev, err := controller.UnpackAuditorChangeScheduled(log.Data, log.Topics)
+		if err != nil {
+			return "", nil, err
+		}
+		return "AuditorChangeScheduled", map[string]any{
+			"current":     ev.Current.Hex(),
+			"pending":     ev.Pending.Hex(),
+			"effectiveAt": ev.EffectiveAt.String(),
+		}, nil
+	case controller.EventID("AuditorChangeCancelled"):
+		data := map[string]any{}
+		if len(log.Topics) >= 2 {
+			data["pending"] = common.HexToAddress(log.Topics[1].Hex()).Hex()
+		}
+		return "AuditorChangeCancelled", data, nil
 	default:
 		return "unknown", map[string]any{"topic0": topic0.Hex()}, nil
 	}

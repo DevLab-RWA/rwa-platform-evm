@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 func TestEvaluatePendingRedemptionSLA(t *testing.T) {
@@ -123,5 +123,30 @@ func TestEvaluatePendingPurchaseSLA(t *testing.T) {
 		if a.Kind != "pending_purchase_sla" || a.RedemptionID != "" {
 			t.Errorf("alert = %+v, want kind pending_purchase_sla and no redemption id", a)
 		}
+	}
+}
+
+func TestEvaluateScheduledAuditorChange(t *testing.T) {
+	now := time.Date(2026, 1, 8, 0, 0, 0, 0, time.UTC)
+	delay := int64(7 * 24 * 3600)
+	for name, p := range map[string]*models.Project{
+		"no project":      nil,
+		"not reconciled":  {},
+		"nothing pending": {Security: &models.SecurityState{Auditor: "0xa"}},
+	} {
+		if got := EvaluateScheduledAuditorChange(p, now); len(got) != 0 {
+			t.Errorf("%s: got %+v, want no alert", name, got)
+		}
+	}
+	p := &models.Project{AuditorChangeDelay: &delay, Security: &models.SecurityState{
+		Auditor: "0xa", PendingAuditor: "0xb", PendingAuditorEffectiveAt: now.Add(24 * time.Hour).Unix(),
+	}}
+	got := EvaluateScheduledAuditorChange(p, now)
+	if len(got) != 1 || got[0].Kind != "auditor_change_scheduled" || got[0].Age != 6*24*time.Hour {
+		t.Fatalf("got %+v, want one alert raised six days ago", got)
+	}
+	// a matured change stays acceptable, so it keeps alerting
+	if got := EvaluateScheduledAuditorChange(p, now.Add(30*24*time.Hour)); len(got) != 1 {
+		t.Errorf("matured change: got %d alerts, want 1", len(got))
 	}
 }

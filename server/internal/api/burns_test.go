@@ -6,9 +6,9 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/rwa-platform/server/internal/api/dto"
-	"github.com/rwa-platform/server/internal/auditpkg"
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditpkg"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // mintedRecord creates a record through the API, then marks it Minted

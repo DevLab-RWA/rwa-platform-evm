@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/rwa-platform/server/internal/dal/repotest"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repotest"
 )
 
 // TestLiveRepositoryContract runs the suite the memory adapter passes against MongoDB

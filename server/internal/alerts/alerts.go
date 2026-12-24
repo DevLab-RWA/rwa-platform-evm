@@ -6,12 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // Alert is one finding from an evaluator
 type Alert struct {
-	Kind         string // "pending_redemption_sla", "funded_claim_failure" or "pending_purchase_sla"
+	Kind         string // "pending_redemption_sla", "funded_claim_failure", "pending_purchase_sla" or "auditor_change_scheduled"
 	RedemptionID string // set for redemption findings
 	OrderID      string // set for purchase-order findings
 	Message      string
@@ -72,6 +72,28 @@ func EvaluateFundedClaimFailure(requests []*models.RedemptionRequest, threshold 
 		})
 	}
 	return out
+}
+
+// EvaluateScheduledAuditorChange alerts while an auditor change is scheduled and not yet
+// accepted or cancelled. After acceptance the new auditor authorizes mints and burns, so
+// operators should confirm that they expected it.
+func EvaluateScheduledAuditorChange(p *models.Project, now time.Time) []Alert {
+	if p == nil || p.Security == nil || p.Security.PendingAuditor == "" {
+		return nil
+	}
+	s := p.Security
+	effectiveAt := time.Unix(s.PendingAuditorEffectiveAt, 0).UTC()
+	scheduledAt := effectiveAt
+	if p.AuditorChangeDelay != nil {
+		scheduledAt = effectiveAt.Add(-time.Duration(*p.AuditorChangeDelay) * time.Second)
+	}
+	return []Alert{{
+		Kind:  "auditor_change_scheduled",
+		Since: scheduledAt,
+		Age:   max(now.Sub(scheduledAt), 0),
+		Message: fmt.Sprintf("auditor change from %s to %s is scheduled and can be accepted by anyone from %s; cancel it if unexpected",
+			s.Auditor, s.PendingAuditor, effectiveAt.Format(time.RFC3339)),
+	}}
 }
 
 // EvaluatePendingPurchaseSLA reports Pending orders whose on-chain creation time is at

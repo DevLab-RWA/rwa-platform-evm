@@ -7,7 +7,7 @@ import (
 	"math/big"
 	"regexp"
 
-	"github.com/rwa-platform/server/internal/auditpkg"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditpkg"
 )
 
 var recordIDPattern = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,128}$`)

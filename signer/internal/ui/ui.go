@@ -8,7 +8,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/rwa-platform/signer/internal/textsafe"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/textsafe"
 )
 
 // Field holds a review label/value; Warn flags extra attention, such as a proof hash

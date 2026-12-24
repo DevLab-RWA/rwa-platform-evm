@@ -1,6 +1,6 @@
 // Command verifyabi compares internal/bindings selectors and event topic0 hashes with
-// contracts/out artifacts, and the rwa-v3 and rwa-v2 factory bindings with the pinned ABIs in
-// internal/bindings/testdata/rwa-v3 and rwa-v2. A missing contracts/out prints a notice and
+// contracts/out artifacts, and the rwa-v4, rwa-v3 and rwa-v2 factory bindings with the pinned ABIs in
+// internal/bindings/testdata. A missing contracts/out prints a notice and
 // exits 0 so Go needs no Foundry build. Once present, missing or unreadable checked artifacts
 // fail verification.
 package main
@@ -14,7 +14,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/accounts/abi"
 
-	"github.com/rwa-platform/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 )
 
 type artifact struct {
@@ -61,11 +61,13 @@ func main() {
 		// plus the compliance(), supplyController(), redemptionEscrow() and paused() getters) is declared
 		// by RWAToken, so the RWAToken artifact is the one to check it against
 		{"RWAToken (ERC-20 views)", filepath.Join(root, "RWAToken.sol", "RWAToken.json"), func() abi.ABI { return bindings.NewERC20().ABI }},
+		{"RWAToken (disclosure)", filepath.Join(root, "RWAToken.sol", "RWAToken.json"), func() abi.ABI { return bindings.NewDisclosure().ABI }},
 		// Only RWAToken emits every shared governance event: the others have no Paused
 		{"RWAToken (governance events)", filepath.Join(root, "RWAToken.sol", "RWAToken.json"), func() abi.ABI { return bindings.NewGovernance().ABI }},
-		// rwa-v3 and rwa-v2 deployments keep their own deploy selectors, and rwa-v2 its own
+		// Earlier deployments keep their own deploy selectors, and rwa-v2 its own
 		// ProjectDeployed topic, which the compiled rwa-v4 factory no longer carries, so
 		// fixtures pin them
+		{"RWAFactory (rwa-v4)", findPinned("rwa-v4"), func() abi.ABI { return bindings.NewFactory().ABIV4 }},
 		{"RWAFactory (rwa-v3)", findPinned("rwa-v3"), func() abi.ABI { return bindings.NewFactory().ABIV3 }},
 		{"RWAFactory (rwa-v2)", findPinned("rwa-v2"), func() abi.ABI { return bindings.NewFactory().ABIV2 }},
 	}

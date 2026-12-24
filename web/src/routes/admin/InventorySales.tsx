@@ -20,6 +20,7 @@ import {
   shortenAddress,
   toMinimalUnits,
 } from "../../lib/format";
+import { hasPurchaseOrders } from "../../lib/projectVersion";
 import {
   describeWalletError,
   readOrderMinQuote,
@@ -88,9 +89,9 @@ export function InventorySales() {
     refreshed ??
     (projectState.status === "success" ? projectState.data : undefined);
   const chainId = proj?.chainId ?? 0;
-  // Oracle projects on rwa-v4 fill orders at a later round and never offer Vault.buy
+  // Oracle projects on rwa-v4 and later fill orders at a later round and never offer Vault.buy
   const forwardPriced = proj?.forwardPriced === true;
-  const showOrders = forwardPriced || proj?.version === "rwa-v4";
+  const showOrders = forwardPriced || hasPurchaseOrders(proj?.version);
   // Resolve RWA/quote decimals separately; display may use raw units, submission requires a known
   // scale
   const rwaDecimals = proj?.decimals;

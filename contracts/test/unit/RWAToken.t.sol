@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 import {IAccessControl} from "@openzeppelin/contracts/access/IAccessControl.sol";
@@ -21,6 +21,28 @@ contract RWATokenTest is TestBase {
         assertEq(token.decimals(), TOKEN_DECIMALS);
         assertEq(token.compliance(), address(compliance));
         assertEq(token.supplyController(), address(supplyController));
+    }
+
+    function test_disclosureURI_emptyUntilTheAdminSetsIt() public {
+        assertEq(token.disclosureURI(), "");
+        vm.expectEmit(true, true, true, true, address(token));
+        emit RWAToken.DisclosureURIUpdated("ipfs://disclosure-1");
+        vm.prank(admin);
+        token.setDisclosureURI("ipfs://disclosure-1");
+        assertEq(token.disclosureURI(), "ipfs://disclosure-1");
+
+        // An empty string withdraws it, also while paused
+        vm.startPrank(admin);
+        token.pause();
+        token.setDisclosureURI("");
+        vm.stopPrank();
+        assertEq(token.disclosureURI(), "");
+    }
+
+    function test_setDisclosureURI_onlyDefaultAdmin() public {
+        _expectUnauthorized(outsider);
+        vm.prank(outsider);
+        token.setDisclosureURI("ipfs://forged");
     }
 
     function test_onlySupplyControllerCanMint() public {

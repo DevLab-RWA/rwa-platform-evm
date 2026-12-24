@@ -12,7 +12,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/indexer"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/indexer"
 )
 
 // LogSpec is one scripted log entry, a JSON-friendly form of types.Log

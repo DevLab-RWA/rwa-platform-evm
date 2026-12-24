@@ -14,6 +14,7 @@ import {
 } from "viem";
 import {
   accessControlAdminAbi,
+  disclosureAbi,
   erc7943Abi,
   incomeDistributorAbi,
   incomeDistributorErrorsAbi,
@@ -27,6 +28,7 @@ import {
   rwaFactoryAbi,
   rwaFactoryV3Abi,
   rwaFactoryV4Abi,
+  rwaFactoryV5Abi,
   supplyControllerAbi,
   supplyControllerErrorsAbi,
   vaultAbi,
@@ -557,6 +559,12 @@ function explainTokenError(
       return `${first} is not Allowed in the compliance registry; restore their status before funding.`;
     case "InvalidStrategy":
       return `${first} is not a usable price strategy: it did not answer forwardPriced().`;
+    case "AuditorUnchanged":
+      return `${first} is already the auditor.`;
+    case "NoPendingAuditorChange":
+      return "No auditor change is scheduled; it may have been accepted or cancelled already.";
+    case "AuditorChangeNotReady":
+      return `The auditor change cannot be accepted before ${new Date(Number(args?.[0]) * 1000).toLocaleString()}.`;
     case "InvalidDealingCutoff":
       return `The strategy's dealing cut-off of ${String(first)} s does not fit the timeout of ${String(args?.[1])} s: it must be above 0 and below the timeout, so a price round can land before cancellation opens.`;
     default:
@@ -884,6 +892,71 @@ export function acceptAdminTransferCall(contract: Address): ContractCall {
   };
 }
 
+/** Encodes the DEFAULT_ADMIN_ROLE schedule of a new auditor, replacing any pending one (rwa-v5) */
+export function scheduleAuditorChangeCall(
+  supplyController: Address,
+  newAuditor: Address,
+): ContractCall {
+  return {
+    to: supplyController,
+    data: encodeFunctionData({
+      abi: supplyControllerAbi,
+      functionName: "scheduleAuditorChange",
+      args: [newAuditor],
+    }),
+  };
+}
+
+/** Encodes the permissionless acceptance of a matured auditor change (rwa-v5) */
+export function acceptAuditorChangeCall(
+  supplyController: Address,
+): ContractCall {
+  return {
+    to: supplyController,
+    data: encodeFunctionData({
+      abi: supplyControllerAbi,
+      functionName: "acceptAuditorChange",
+    }),
+  };
+}
+
+/** Encodes the DEFAULT_ADMIN_ROLE cancellation of a scheduled auditor change (rwa-v5) */
+export function cancelAuditorChangeCall(
+  supplyController: Address,
+): ContractCall {
+  return {
+    to: supplyController,
+    data: encodeFunctionData({
+      abi: supplyControllerAbi,
+      functionName: "cancelAuditorChange",
+    }),
+  };
+}
+
+/** Encodes the DEFAULT_ADMIN_ROLE disclosure URI update; an empty string withdraws it (rwa-v5) */
+export function setDisclosureUriCall(
+  token: Address,
+  uri: string,
+): ContractCall {
+  return {
+    to: token,
+    data: encodeFunctionData({
+      abi: disclosureAbi,
+      functionName: "setDisclosureURI",
+      args: [uri],
+    }),
+  };
+}
+
+/** Submits one of the rwa-v5 auditor-change or disclosure calls above */
+export function sendGovernanceCall(
+  expectedChainId: number,
+  from: Address,
+  call: ContractCall,
+): Promise<Hex> {
+  return sendCall(expectedChainId, from, call);
+}
+
 /**
  * TREASURER_ROLE withdrawal to configured treasury in quote minimal units; Vault funds need no
  * approval
@@ -1081,10 +1154,30 @@ export interface ProjectConfigV4Input extends ProjectConfigV3Input {
   purchaseTimeout: bigint;
 }
 
-/** Encodes RWAFactory.deploy; the ABI is chosen by the config's fields: purchaseTimeout, then strategyKind */
-export function deployCalldata(
-  config: ProjectConfigInput | ProjectConfigV3Input | ProjectConfigV4Input,
-): Hex {
+/** rwa-v5 ProjectConfig: the rwa-v4 fields plus the auditor change delay in seconds */
+export interface ProjectConfigV5Input extends ProjectConfigV4Input {
+  auditorChangeDelay: number;
+}
+
+/** A ProjectConfig of any factory version the console can encode */
+export type AnyProjectConfigInput =
+  | ProjectConfigInput
+  | ProjectConfigV3Input
+  | ProjectConfigV4Input
+  | ProjectConfigV5Input;
+
+/**
+ * Encodes RWAFactory.deploy; the ABI is chosen by the config's fields: auditorChangeDelay, then
+ * purchaseTimeout, then strategyKind
+ */
+export function deployCalldata(config: AnyProjectConfigInput): Hex {
+  if ("auditorChangeDelay" in config) {
+    return encodeFunctionData({
+      abi: rwaFactoryV5Abi,
+      functionName: "deploy",
+      args: [config],
+    });
+  }
   if ("purchaseTimeout" in config) {
     return encodeFunctionData({
       abi: rwaFactoryV4Abi,
@@ -1114,7 +1207,7 @@ export async function sendDeployProject(
   expectedChainId: number,
   from: Address,
   factoryAddress: Address,
-  config: ProjectConfigInput | ProjectConfigV3Input | ProjectConfigV4Input,
+  config: AnyProjectConfigInput,
 ): Promise<Hex> {
   return sendWrite(
     expectedChainId,

@@ -21,8 +21,9 @@ can contain incidents but cannot reverse completed mints, purchases or payouts.
   quorum; a single key holding `DEFAULT_ADMIN_ROLE` defeats that assumption.
 - Route alerts to your paging system. The server emits logs, audit entries and
   `rwa_alerts_fired_total{kind}`, with no outbound notifier
-  ([operator guide §5](../operator/operator-guide.md#5-monitoring-and-alerts)). Role, auditor and
-  admin-transfer changes have no dedicated alert; monitor their events and the Security screen.
+  ([operator guide §5](../operator/operator-guide.md#5-monitoring-and-alerts)). A scheduled
+  auditor change raises `auditor_change_scheduled`. Role and admin-transfer changes have no
+  dedicated alert; monitor their events and the Security screen.
 - Record timestamps, transaction hashes and authorizations. Preserve on-chain events and the
   MongoDB `audit_logs` collection; `opsctl` entries use category `opsctl`.
 
@@ -31,14 +32,22 @@ can contain incidents but cannot reverse completed mints, purchases or payouts.
 Detection: an unapproved `Minted` record key or `Burned` operation ID, a lost or stolen signing
 key/device, or an attestation the auditor cannot account for.
 
-1. Call `SupplyController.setAuditor(newAuditor)` from the admin wallet or Safe. It works while
-   paused and emits `AuditorChanged`; the console has no form for it.
-2. Once rotation takes effect, mint and burn reject unsubmitted attestations naming the old
-   auditor. There is no need to revoke signatures individually.
-3. Pause if rotation must wait for quorum. Anyone with a valid attestation can submit it;
-   both supply operations revert while paused.
-4. Provision a fresh keystore and update the signer's `auditor` policy field. Changing the
-   compromised keystore's password does not restore trust in the key.
+1. Pause the project. The old key stays valid until the replacement is accepted, anyone with a
+   valid attestation can submit it, and pause is the only control that stops mint and burn. It
+   also stops purchases, transfers and redemption funding for the whole delay.
+2. Provision a fresh keystore for the new auditor and update the signer's `auditor` policy field.
+   Changing the compromised keystore's password does not restore trust in the key.
+3. Call `SupplyController.scheduleAuditorChange(newAuditor)` from the admin wallet or Safe, on the
+   Security screen. It works while paused. Check the pending address there: scheduling another
+   auditor restarts the delay.
+4. Wait `auditorChangeDelay` seconds. The delay cannot be shortened after deployment.
+5. Call `acceptAuditorChange()` from any wallet and confirm `AuditorChanged`. Mint and burn now
+   reject unsubmitted attestations naming the old auditor, so there is no need to revoke
+   signatures individually.
+6. Unpause.
+
+On rwa-v4 and earlier projects there is no delay: the admin calls
+`SupplyController.setAuditor(newAuditor)` directly, and the console has no form for it.
 
 For a Safe auditor, fewer compromised owners than its threshold cannot authorize alone.
 Replace compromised owners through a trusted Safe quorum and update every owner's `safe.owners`
@@ -82,13 +91,13 @@ whole batch; exclude them from blocking lists.
 
 ## 3. Compromised admin
 
-Detection: unexpected `RoleGranted`, `RoleRevoked`, `AuditorChanged`, `TreasuryChanged`,
+Detection: unexpected `RoleGranted`, `RoleRevoked`, `AuditorChangeScheduled`, `AuditorChanged`, `TreasuryChanged`,
 `StrategyChanged`, `Frozen`, `ForcedTransfer` or `DefaultAdminTransferScheduled` events;
 `config_drift` after wiring changes; or a compromised multisig owner's device.
 
 An admin controls each contract where it holds `DEFAULT_ADMIN_ROLE`, initially every project
-contract with roles. It can grant operational roles, replace the auditor to authorize supply
-changes, redirect future proceeds and reclaimed income, replace the Vault strategy, change the
+contract with roles. It can grant operational roles, replace the auditor after
+`auditorChangeDelay` to authorize supply changes, redirect future proceeds and reclaimed income, replace the Vault strategy, change the
 minimum purchase, freeze non-system holders or force-transfer their tokens to Allowed
 recipients.
 
@@ -98,7 +107,9 @@ recipients.
    social recovery or upgrade. Pause gives limited protection because the admin can grant itself
    `PAUSER_ROLE` and unpause. Escalate through legal and other off-chain channels and plan a
    replacement deployment once the compromise is contained.
-3. The admin-transfer delay protects transfer of the role, not actions by its current holder.
+3. An unexpected `AuditorChangeScheduled` is an incident. Only an admin can cancel it, so the delay
+   helps while trusted owners still control the admin; otherwise it is only advance notice.
+4. The admin-transfer delay protects transfer of the role, not actions by its current holder.
    Each contract requires `beginDefaultAdminTransfer`, the delay, then
    `acceptDefaultAdminTransfer`; the current admin may cancel before acceptance. Use at least
    24 hours in production. Treat unexpected `DefaultAdminTransferScheduled` as an incident.

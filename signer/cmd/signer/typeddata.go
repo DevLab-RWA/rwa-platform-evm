@@ -7,8 +7,8 @@ import (
 	"math/big"
 	"regexp"
 
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/attestation"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/rwa-platform/signer/internal/attestation"
 )
 
 // typedData models typed-data.json under shared/schemas/typed-data.schema.json;

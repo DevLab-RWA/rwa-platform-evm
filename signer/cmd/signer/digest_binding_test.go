@@ -11,11 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/attestation"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/math"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/signer/core/apitypes"
-	"github.com/rwa-platform/signer/internal/attestation"
 )
 
 // Compare CLI digests with independent encoding to expose dropped or swapped typed-data fields

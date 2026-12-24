@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 import {Script, console2} from "forge-std/Script.sol";
@@ -23,6 +23,7 @@ import {MockERC20} from "../test/mocks/token/MockERC20.sol";
 /// `ADMIN_TRANSFER_DELAY` to 0. Elsewhere the key is required and the delay defaults to
 /// `PRODUCTION_MIN_ADMIN_TRANSFER_DELAY` (one day). See the guard errors below for
 /// missing keys, the explicit zero-delay override and uint48 overflow.
+/// `AUDITOR_CHANGE_DELAY` follows the same rules with a seven-day default; the factory caps it at 90 days.
 /// @dev Shared deployment logic without `run()`, so Deploy, DeployFactory and E2EFlow can
 ///      define Forge's default entrypoint independently
 abstract contract DeployBase is Script {
@@ -33,6 +34,9 @@ abstract contract DeployBase is Script {
     // Default delay outside chain ID 31337 when ADMIN_TRANSFER_DELAY is unset;
     // gives operators time to react to an admin transfer initiated with a compromised key
     uint48 internal constant PRODUCTION_MIN_ADMIN_TRANSFER_DELAY = 1 days;
+
+    // Default notice outside chain ID 31337 before a new auditor can take effect
+    uint48 internal constant DEFAULT_AUDITOR_CHANGE_DELAY = 7 days;
 
     /// @dev Missing DEPLOYER_PK is rejected outside chain ID 31337: the fallback key is public
     ///      and would expose every role assigned to its account
@@ -45,6 +49,10 @@ abstract contract DeployBase is Script {
     /// @dev Rejects ADMIN_TRANSFER_DELAY above type(uint48).max before narrowing from uint256;
     ///      truncation could turn type(uint48).max + 1 into 0 and bypass the zero-delay guard
     error AdminTransferDelayExceedsUint48(uint256 delay);
+
+    /// @dev Outside chain ID 31337, a zero delay requires ALLOW_ZERO_AUDITOR_CHANGE_DELAY=true;
+    ///      without a delay the admin can appoint its own auditor and mint in one transaction
+    error RefusingZeroAuditorChangeDelayOnNonAnvilChain(uint256 chainId);
 
     /// @dev Rejects env values above the destination field's range before narrowing
     error EnvValueOutOfRange(string name, uint256 value, uint256 max);
@@ -125,6 +133,7 @@ abstract contract DeployBase is Script {
         config.incomeManager = vm.envOr("INCOME_MANAGER", deployer);
         config.treasury = vm.envOr("TREASURY", deployer);
         config.adminTransferDelay = _adminTransferDelay();
+        config.auditorChangeDelay = _auditorChangeDelay();
     }
 
     function _envBounded(string memory name, uint256 defaultValue, uint256 max) private view returns (uint256 value) {
@@ -141,6 +150,18 @@ abstract contract DeployBase is Script {
         if (delay > type(uint48).max) revert AdminTransferDelayExceedsUint48(delay);
         if (block.chainid != ANVIL_CHAIN_ID && delay == 0 && !vm.envOr("ALLOW_ZERO_ADMIN_TRANSFER_DELAY", false)) {
             revert RefusingZeroAdminTransferDelayOnNonAnvilChain(block.chainid);
+        }
+        // forge-lint: disable-next-line(unsafe-typecast)
+        return uint48(delay);
+    }
+
+    /// @dev _envBounded rejects values above uint48 before narrowing
+    function _auditorChangeDelay() private view returns (uint48) {
+        uint256 delay = _envBounded(
+            "AUDITOR_CHANGE_DELAY", block.chainid == ANVIL_CHAIN_ID ? 0 : DEFAULT_AUDITOR_CHANGE_DELAY, type(uint48).max
+        );
+        if (block.chainid != ANVIL_CHAIN_ID && delay == 0 && !vm.envOr("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", false)) {
+            revert RefusingZeroAuditorChangeDelayOnNonAnvilChain(block.chainid);
         }
         // forge-lint: disable-next-line(unsafe-typecast)
         return uint48(delay);

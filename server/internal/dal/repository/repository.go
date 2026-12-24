@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // ErrNotFound is returned when a lookup by ID finds nothing

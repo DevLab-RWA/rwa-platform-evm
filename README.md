@@ -100,10 +100,21 @@ TypeScript in agreement.
 
 1. Docker
 2. Foundry (`forge` / `cast` / `anvil`)
-3. Go 1.26.11+
+3. Go 1.26.12+
 4. Node.js 22+
 
 Install subrepo dependencies with `make bootstrap`.
+
+### Install the command-line tools
+
+```bash
+go install github.com/devlab-rwa/rwa-platform-evm/signer/cmd/signer@latest
+go install github.com/devlab-rwa/rwa-platform-evm/server/cmd/keeper@latest
+go install github.com/devlab-rwa/rwa-platform-evm/server/cmd/opsctl@latest
+```
+
+Build `platform` from a checkout with `make platform`. The admin console is embedded at build
+time and is not committed, so `go install` would produce a server without it.
 
 ### Dev environment
 
@@ -240,7 +251,7 @@ dependency scanning, Slither and end-to-end flows. Mythril runs weekly and on de
 `RWAFactory.deploy(ProjectConfig)` atomically deploys the stack through helpers that keep
 runtime code below EIP-170's limit. The console reads the factory address and version from
 `GET /api/v1/config`, encodes the matching `ProjectConfig` and submits the admin wallet's
-transaction. The server supports rwa-v4, rwa-v3 and rwa-v2 deployments. Before accepting
+transaction. The server supports rwa-v5, rwa-v4, rwa-v3 and rwa-v2 deployments. Before accepting
 `ProjectDeployed`, it checks bytecode presence, roles and allowlisting.
 Qualify each chain with [`docs/operator/testnet-qualification.md`](docs/operator/testnet-qualification.md).
 
@@ -251,7 +262,7 @@ Qualify each chain with [`docs/operator/testnet-qualification.md`](docs/operator
   [redemption ops](docs/operator/redemption-ops.md),
   [testnet qualification](docs/operator/testnet-qualification.md).
 - **Auditor:** [`docs/auditor/auditor-guide.md`](docs/auditor/auditor-guide.md).
-- **Security:** incident response under `docs/security/`.
+- **Security:** [reporting policy](SECURITY.md); incident response under `docs/security/`.
 
 ## Scope
 
@@ -263,6 +274,12 @@ Public `GET /project` names no frozen wallet; `GET /me/wallet-status` shows a ho
 amount. The example investor landing screen discloses these powers; an issuer should preserve
 that disclosure in its interface and terms.
 
+The issuer cannot change the auditor without announcing it on chain `auditorChangeDelay` seconds
+in advance. The delay gives notice of a change; it does not stop an admin who waits it out.
+
+The token also exposes `disclosureURI()` for the issuer's public documents. It follows the
+[ERC-8104 draft](https://github.com/ethereum/ERCs/pull/1409), which may change before it is final.
+
 Out of scope: instant/pooled/partial redemption, redemption fees, native-currency purchases,
 multiple quote tokens, Chainlink/PoR/DEX/ERC-3643 integrations, forced burn, upgradeable proxies,
 general-purpose timelocks, cross-chain, payment adapters and wallet-screening vendor adapters.
@@ -271,4 +288,4 @@ auditor signatures and Transaction Builder batches.
 
 ## License
 
-MIT (see SPDX headers in sources).
+[Apache-2.0](LICENSE).

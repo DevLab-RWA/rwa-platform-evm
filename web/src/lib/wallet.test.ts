@@ -858,7 +858,7 @@ describe("writes on the wrong chain", () => {
   );
 });
 
-describe("rwa-v4 revert messages", () => {
+describe("rwa-v4 and rwa-v5 revert messages", () => {
   const explain = (
     abi: readonly unknown[],
     errorName: string,
@@ -876,6 +876,24 @@ describe("rwa-v4 revert messages", () => {
 
   it.each([
     ["ForwardPriced", vaultErrorsAbi, [], /Vault\.buy is disabled/],
+    [
+      "AuditorUnchanged",
+      supplyControllerErrorsAbi,
+      ["0x0000000000000000000000000000000000000040"],
+      /is already the auditor/,
+    ],
+    [
+      "NoPendingAuditorChange",
+      supplyControllerErrorsAbi,
+      [],
+      /No auditor change is scheduled/,
+    ],
+    [
+      "AuditorChangeNotReady",
+      supplyControllerErrorsAbi,
+      [1_800_000_000, 1n],
+      /cannot be accepted before .*20(27)/,
+    ],
     ["NotForwardPriced", vaultErrorsAbi, [], /prices instantly/],
     [
       "ProjectNotPaused",

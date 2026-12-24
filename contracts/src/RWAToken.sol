@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
@@ -7,13 +7,14 @@ import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
 import {AccessControlEnumerableAdminRules} from "./access/AccessControlEnumerableAdminRules.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
 import {IERC7943} from "./interfaces/IERC7943.sol";
+import {IERC8104} from "./interfaces/IERC8104.sol";
 import {IRWAToken} from "./interfaces/IRWAToken.sol";
 import {IComplianceRegistry} from "./interfaces/IComplianceRegistry.sol";
 
 /// @title RWAToken
 /// @notice Permissioned ERC-20 with pause and ERC-7943 freeze/seizure controls; only SupplyController mints/burns
 /// @dev Enumerable PAUSER_ROLE and DEFAULT_ADMIN_ROLE
-contract RWAToken is IRWAToken, IERC7943, ERC20, ERC20Pausable, AccessControlEnumerableAdminRules {
+contract RWAToken is IRWAToken, IERC7943, IERC8104, ERC20, ERC20Pausable, AccessControlEnumerableAdminRules {
     bytes32 public constant PAUSER_ROLE = keccak256("PAUSER_ROLE");
 
     /// @notice Deployer (normally RWAFactory), authorized to wire controller and escrow once
@@ -30,6 +31,13 @@ contract RWAToken is IRWAToken, IERC7943, ERC20, ERC20Pausable, AccessControlEnu
 
     /// @notice Absolute frozen amounts may exceed balances; _unfrozen derives the spendable amount
     mapping(address account => uint256 amount) private _frozenTokens;
+
+    /// @notice Empty until the admin publishes one: a disclosure names the token address, so it
+    ///         cannot exist before deployment
+    string public override disclosureURI;
+
+    /// @dev Project-specific event; the ERC-8104 draft defines only the getter
+    event DisclosureURIUpdated(string uri);
 
     error ZeroAddress();
     error RedemptionEscrowAlreadySet();
@@ -101,6 +109,12 @@ contract RWAToken is IRWAToken, IERC7943, ERC20, ERC20Pausable, AccessControlEnu
 
     function unpause() external onlyRole(PAUSER_ROLE) {
         _unpause();
+    }
+
+    /// @notice Publishes, replaces or (with an empty string) withdraws the disclosure URI
+    function setDisclosureURI(string calldata uri) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        disclosureURI = uri;
+        emit DisclosureURIUpdated(uri);
     }
 
     // ---- ERC-7943 (uRWA) queries ----

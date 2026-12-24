@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rwa-platform/server/internal/auditlog"
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditlog"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // failingAuditRepo fails Append at the chosen phase: failIntent before durable intent,

@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/attestation"
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/rwa-platform/signer/internal/attestation"
 )
 
 // Safe address from the shared vector; these tests make no RPC calls

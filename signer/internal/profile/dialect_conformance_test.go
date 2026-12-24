@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/rwa-platform/signer/internal/metadata"
+	"github.com/devlab-rwa/rwa-platform-evm/signer/internal/metadata"
 )
 
 // envelopeCase models whole profile/metadata envelopeCases from

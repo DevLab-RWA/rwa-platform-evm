@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"github.com/rwa-platform/server/internal/auditpkg"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditpkg"
 )
 
 // TestDialectLimitsMatchFrozenConstants compares auditpkg limits with the conformance

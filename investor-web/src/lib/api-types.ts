@@ -664,7 +664,7 @@ export interface components {
        * @enum {string}
        */
       strategyKind?: "Fixed" | "Oracle" | "Unknown";
-      /** @description Whether the Vault's current strategy uses forward pricing. When true, clients use requestPurchase instead of buy. Read for rwa-v4 projects; omitted before deployment, for rwa-v2 and rwa-v3, and when the read fails. */
+      /** @description Whether the Vault's current strategy uses forward pricing. When true, clients use requestPurchase instead of buy. Read for rwa-v4 and later projects; omitted before deployment, for rwa-v2 and rwa-v3, and when the read fails. */
       forwardPriced?: boolean;
       oracle?: components["schemas"]["OraclePrice"];
       tokenUnit?: string;
@@ -673,6 +673,20 @@ export interface components {
       addresses?: components["schemas"]["Addresses"];
       paused?: boolean;
       auditor?: string;
+      /**
+       * Format: int64
+       * @description rwa-v5 only: seconds between scheduling an auditor change on the SupplyController and the earliest acceptance, fixed at deployment (0 means none). Omitted for earlier versions, whose admin replaces the auditor in one transaction.
+       */
+      auditorChangeDelay?: number;
+      /** @description rwa-v5 only: scheduled auditor that nobody has accepted or cancelled yet; see securityStale. It stays acceptable until accepted, replaced or cancelled. Omitted when none is scheduled. */
+      pendingAuditor?: string;
+      /**
+       * Format: int64
+       * @description Unix time in seconds from which any account can accept pendingAuditor; omitted without one.
+       */
+      pendingAuditorEffectiveAt?: number;
+      /** @description rwa-v5 only: the token's disclosureURI(), set by the admin and not validated by the platform. Treat it as untrusted text. Follows the ERC-8104 draft, which may change. Omitted when none is published. */
+      disclosureUri?: string;
       treasury?: string;
       redemptionManager?: string;
       /** @description Incoming DEFAULT_ADMIN for the first governance contract with a pending two-step transfer, projected from scheduling, cancellation and role events; see securityStale. Set while any contract awaits acceptance. The console offers wallet acceptance or a Safe batch for a pending Safe. */
@@ -835,7 +849,7 @@ export interface components {
       chainId: number;
       /** @description RWAFactory address for wallet-side deploy(ProjectConfig) */
       factoryAddress: string;
-      /** @description Configured RWAFactory.version(); supported encodings are rwa-v2, rwa-v3 and rwa-v4. The first nonempty result is cached; failed reads return empty and retry after 30 seconds. The console blocks deployment for empty or unsupported versions. */
+      /** @description Configured RWAFactory.version(); supported encodings are rwa-v2 to rwa-v5. The first nonempty result is cached; failed reads return empty and retry after 30 seconds. The console blocks deployment for empty or unsupported versions. */
       factoryVersion: string;
       /** @description Configured contract.project_id UUID; the console uses it in the Asset Profile and the server rejects mismatches. If unset, returns empty and the console blocks profile creation. */
       projectId: string;

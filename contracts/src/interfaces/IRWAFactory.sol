@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 /// @title IRWAFactory
@@ -47,6 +47,8 @@ interface IRWAFactory {
         address treasury;
         // Governance
         uint48 adminTransferDelay;
+        // Wait between scheduling and accepting an auditor change; at most 90 days, fixed at deployment
+        uint48 auditorChangeDelay;
     }
 
     struct Deployment {

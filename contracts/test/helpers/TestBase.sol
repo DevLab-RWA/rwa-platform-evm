@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
@@ -66,6 +66,7 @@ abstract contract TestBase is Test {
     uint64 internal constant REDEMPTION_TIMEOUT = 14 days;
     uint64 internal constant PURCHASE_TIMEOUT = 7 days;
     uint64 internal constant DEALING_CUTOFF = 2 hours;
+    uint48 internal constant AUDITOR_CHANGE_DELAY = 7 days;
 
     function setUp() public virtual {
         admin = vm.addr(ADMIN_PK);
@@ -144,8 +145,17 @@ abstract contract TestBase is Test {
             redemptionManager: redemptionManager,
             incomeManager: incomeManager,
             treasury: treasury,
-            adminTransferDelay: 0
+            adminTransferDelay: 0,
+            auditorChangeDelay: AUDITOR_CHANGE_DELAY
         });
+    }
+
+    /// @dev Schedules an auditor change as admin, waits out the delay and accepts it
+    function _rotateAuditor(address newAuditor) internal {
+        vm.prank(admin);
+        supplyController.scheduleAuditorChange(newAuditor);
+        vm.warp(supplyController.pendingAuditorEffectiveAt());
+        supplyController.acceptAuditorChange();
     }
 
     // EIP-712 signing helpers (mirror shared/eip712/types.md)

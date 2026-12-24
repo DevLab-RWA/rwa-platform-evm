@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 import {IRWAFactory} from "../interfaces/IRWAFactory.sol";
@@ -15,7 +15,13 @@ contract SupplyControllerDeployer {
     {
         supplyController = address(
             new SupplyController(
-                token, vault, config.profileDigest, config.auditor, config.admin, config.adminTransferDelay
+                token,
+                vault,
+                config.profileDigest,
+                config.auditor,
+                config.admin,
+                config.adminTransferDelay,
+                config.auditorChangeDelay
             )
         );
     }

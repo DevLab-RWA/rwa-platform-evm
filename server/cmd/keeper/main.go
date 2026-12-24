@@ -14,9 +14,9 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
-	"github.com/rwa-platform/server/internal/blockchain"
-	"github.com/rwa-platform/server/internal/keeper"
-	"github.com/rwa-platform/server/internal/keys"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/keeper"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/keys"
 )
 
 func main() {

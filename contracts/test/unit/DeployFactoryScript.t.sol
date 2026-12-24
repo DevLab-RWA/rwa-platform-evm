@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
@@ -17,7 +17,7 @@ contract DeployFactoryScriptTest is Test {
 
         // Check factory runtime and version
         assertTrue(address(factory).code.length > 0, "factory has no code");
-        assertEq(factory.version(), "rwa-v4");
+        assertEq(factory.version(), "rwa-v5");
 
         // Check all five helpers have deployed code
         assertTrue(factory.complianceTokenDeployer() != address(0));

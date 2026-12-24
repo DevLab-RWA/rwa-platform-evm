@@ -8,10 +8,10 @@ import (
 
 	"github.com/ethereum/go-ethereum/crypto"
 
-	"github.com/rwa-platform/server/internal/api/dto"
-	"github.com/rwa-platform/server/internal/auditlog"
-	"github.com/rwa-platform/server/internal/auth"
-	"github.com/rwa-platform/server/internal/dal/memory"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditlog"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auth"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
 )
 
 // TestGetProfileReturnsStoredProfile checks that GET /api/v1/profile returns stored

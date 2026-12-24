@@ -82,7 +82,10 @@ type Project struct {
 	// PurchaseTimeout is the rwa-v4 Vault.purchaseTimeout in seconds from the deploy
 	// calldata; 0 for earlier projects, which have no forward-priced orders
 	PurchaseTimeout int64 `json:"purchaseTimeout,omitempty" bson:"purchaseTimeout,omitempty"`
-	TokenDecimals   uint8 `json:"tokenDecimals" bson:"tokenDecimals"`
+	// AuditorChangeDelay is the rwa-v5 SupplyController.auditorChangeDelay in seconds from the
+	// deploy calldata; nil for earlier projects, whose admin replaces the auditor at once
+	AuditorChangeDelay *int64 `json:"auditorChangeDelay,omitempty" bson:"auditorChangeDelay,omitempty"`
+	TokenDecimals      uint8  `json:"tokenDecimals" bson:"tokenDecimals"`
 	// QuoteDecimals stores Addresses.QuoteToken's decimals() from deployment verification
 	// for API/UI scaling without per-request reads. An unreadable value stays unset and
 	// does not fail deployment.
@@ -139,7 +142,13 @@ type SecurityState struct {
 	// governance contracts. Empty means none remains pending; project.ReconcileSecurity
 	// detects acceptance.
 	PendingAdmin string `json:"pendingAdmin,omitempty" bson:"pendingAdmin,omitempty"`
-	Treasurer    string `json:"treasurer,omitempty" bson:"treasurer,omitempty"`
+	// PendingAuditor is a scheduled auditor that nobody has accepted or cancelled yet, and
+	// PendingAuditorEffectiveAt the Unix time from which anyone can accept it (rwa-v5)
+	PendingAuditor            string `json:"pendingAuditor,omitempty" bson:"pendingAuditor,omitempty"`
+	PendingAuditorEffectiveAt int64  `json:"pendingAuditorEffectiveAt,omitempty" bson:"pendingAuditorEffectiveAt,omitempty"`
+	// DisclosureURI follows RWAToken.DisclosureURIUpdated (rwa-v5); empty means none published
+	DisclosureURI string `json:"disclosureUri,omitempty" bson:"disclosureUri,omitempty"`
+	Treasurer     string `json:"treasurer,omitempty" bson:"treasurer,omitempty"`
 	// Strategy follows Vault.StrategyChanged rather than deploy-time Addresses.Strategy.
 	// The price projection uses it, and the indexer rebuilds watched addresses after
 	// rotation. Empty means no folded value yet.

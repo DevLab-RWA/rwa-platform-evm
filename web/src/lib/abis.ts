@@ -105,6 +105,17 @@ export const erc7943Abi = [
   },
 ] as const satisfies Abi;
 
+/** rwa-v5 RWAToken disclosure URI; DEFAULT_ADMIN_ROLE, and an empty string withdraws it */
+export const disclosureAbi = [
+  {
+    type: "function",
+    name: "setDisclosureURI",
+    inputs: [{ name: "uri", type: "string" }],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+] as const satisfies Abi;
+
 /**
  * Error-only fragments for describeWalletError; shared vectors pin ERC-7943 selectors,
  * and unlisted errors fall back to wallet messages
@@ -549,6 +560,70 @@ export const rwaFactoryV4Abi = [
 ] as const satisfies Abi;
 
 /**
+ * rwa-v5 deployment: the rwa-v4 tuple plus auditorChangeDelay at the end. The Deployment output is
+ * unchanged.
+ */
+export const rwaFactoryV5Abi = [
+  {
+    type: "function",
+    name: "deploy",
+    inputs: [
+      {
+        name: "config",
+        type: "tuple",
+        components: [
+          { name: "name", type: "string" },
+          { name: "symbol", type: "string" },
+          { name: "decimals", type: "uint8" },
+          { name: "profileDigest", type: "bytes32" },
+          { name: "projectId", type: "bytes32" },
+          { name: "quoteToken", type: "address" },
+          { name: "purchasePricePerWholeToken", type: "uint256" },
+          { name: "redemptionPricePerWholeToken", type: "uint256" },
+          { name: "minPurchaseQuote", type: "uint256" },
+          { name: "strategyKind", type: "uint8" },
+          { name: "priceFeed", type: "address" },
+          { name: "priceMaxAge", type: "uint64" },
+          { name: "purchaseSpreadBps", type: "uint16" },
+          { name: "redemptionSpreadBps", type: "uint16" },
+          { name: "sequencerUptimeFeed", type: "address" },
+          { name: "sequencerGracePeriod", type: "uint64" },
+          { name: "dealingCutoff", type: "uint64" },
+          { name: "redemptionTimeout", type: "uint64" },
+          { name: "purchaseTimeout", type: "uint64" },
+          { name: "admin", type: "address" },
+          { name: "auditor", type: "address" },
+          { name: "complianceOperator", type: "address" },
+          { name: "pricer", type: "address" },
+          { name: "treasurer", type: "address" },
+          { name: "redemptionManager", type: "address" },
+          { name: "incomeManager", type: "address" },
+          { name: "treasury", type: "address" },
+          { name: "adminTransferDelay", type: "uint48" },
+          { name: "auditorChangeDelay", type: "uint48" },
+        ],
+      },
+    ],
+    outputs: [
+      {
+        name: "deployment",
+        type: "tuple",
+        components: [
+          { name: "token", type: "address" },
+          { name: "compliance", type: "address" },
+          { name: "supplyController", type: "address" },
+          { name: "vault", type: "address" },
+          { name: "redemptionEscrow", type: "address" },
+          { name: "strategy", type: "address" },
+          { name: "incomeDistributor", type: "address" },
+        ],
+      },
+    ],
+    stateMutability: "nonpayable",
+  },
+] as const satisfies Abi;
+
+/**
  * IncomeDistributor: INCOME_MANAGER_ROLE creates distributions with approved funding and extends
  * deadlines. Reclaim is permissionless after expiry while unpaused; views detect existing snapshots.
  */
@@ -740,10 +815,46 @@ export const supplyControllerAbi = [
     outputs: [],
     stateMutability: "nonpayable",
   },
+  // rwa-v5: DEFAULT_ADMIN_ROLE schedules and cancels, anyone accepts after auditorChangeDelay
+  {
+    type: "function",
+    name: "scheduleAuditorChange",
+    inputs: [{ name: "newAuditor", type: "address" }],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "acceptAuditorChange",
+    inputs: [],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
+  {
+    type: "function",
+    name: "cancelAuditorChange",
+    inputs: [],
+    outputs: [],
+    stateMutability: "nonpayable",
+  },
 ] as const satisfies Abi;
 
-/** Mint and burn errors displayed as plain-language messages */
+/** Mint, burn and auditor-change errors displayed as plain-language messages */
 export const supplyControllerErrorsAbi = [
+  {
+    type: "error",
+    name: "AuditorUnchanged",
+    inputs: [{ name: "auditor", type: "address" }],
+  },
+  { type: "error", name: "NoPendingAuditorChange", inputs: [] },
+  {
+    type: "error",
+    name: "AuditorChangeNotReady",
+    inputs: [
+      { name: "effectiveAt", type: "uint48" },
+      { name: "nowTs", type: "uint256" },
+    ],
+  },
   {
     type: "error",
     name: "AttestationExpired",

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   AmountFormatError,
+  formatDuration,
   formatTokenAmount,
   shortenAddress,
   toMinimalUnits,
@@ -105,5 +106,19 @@ describe("shortenAddress", () => {
 
   it("returns a placeholder for a missing address", () => {
     expect(shortenAddress(undefined)).toBe("-");
+  });
+});
+
+describe("formatDuration", () => {
+  it.each([
+    [0, "0s"],
+    [-5, "0s"],
+    [59, "59s"],
+    [3600, "1h"],
+    [90_061, "1d 1h"],
+    [604_800, "7d"],
+    [86_460, "1d"],
+  ])("%s seconds", (seconds, want) => {
+    expect(formatDuration(seconds)).toBe(want);
   });
 });

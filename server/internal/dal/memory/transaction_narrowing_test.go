@@ -4,7 +4,7 @@ import (
 	"context"
 	"testing"
 
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 // Narrowing queries must match txManager.isFinal and reconcileReplacements without

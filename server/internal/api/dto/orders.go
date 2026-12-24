@@ -1,6 +1,6 @@
 package dto
 
-import "github.com/rwa-platform/server/internal/dal/models"
+import "github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 
 // PurchaseOrderResponse mirrors components.schemas.PurchaseOrder
 type PurchaseOrderResponse struct {

@@ -3,11 +3,12 @@ package token
 import (
 	"math/big"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
-	"github.com/rwa-platform/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 )
 
 func frozenLog(t *testing.T, account common.Address, amount *big.Int) types.Log {
@@ -136,5 +137,26 @@ func TestDecodeTransfer(t *testing.T) {
 	log.Topics = log.Topics[:2]
 	if _, _, err := DecodeLog(log); err == nil {
 		t.Error("a Transfer log missing its receiver topic decoded without error")
+	}
+}
+
+func TestDecodeDisclosureURIUpdated(t *testing.T) {
+	ev := bindings.NewDisclosure().ABI.Events["DisclosureURIUpdated"]
+	for _, tc := range []struct{ in, want string }{
+		{"ipfs://bafy", "ipfs://bafy"},
+		{"", ""},
+		{"bad\xffbyte", "bad" + string(utf8.RuneError) + "byte"},
+	} {
+		data, err := ev.Inputs.Pack(tc.in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, got, err := DecodeLog(types.Log{Topics: []common.Hash{ev.ID}, Data: data})
+		if err != nil || name != "DisclosureURIUpdated" || got["uri"] != tc.want {
+			t.Errorf("%q: decoded %q %+v err=%v", tc.in, name, got, err)
+		}
+	}
+	if _, _, err := DecodeLog(types.Log{Topics: []common.Hash{ev.ID}, Data: []byte{1}}); err == nil {
+		t.Error("truncated data decoded without error")
 	}
 }

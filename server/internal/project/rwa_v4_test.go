@@ -9,9 +9,9 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
 
-	"github.com/rwa-platform/server/internal/bindings"
-	"github.com/rwa-platform/server/internal/dal/memory"
-	"github.com/rwa-platform/server/internal/dal/models"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
 
 func TestVerifyDeploymentV4FixedActivates(t *testing.T) {
@@ -192,8 +192,8 @@ func TestReconcileDeploymentAdoptsAV4Deployment(t *testing.T) {
 	}
 }
 
-func TestSupportedFactoryVersionsAreExactlyV2V3V4(t *testing.T) {
-	if len(SupportedFactoryVersions) != 3 || !SupportedFactoryVersions["rwa-v2"] || !SupportedFactoryVersions["rwa-v3"] || !SupportedFactoryVersions["rwa-v4"] {
+func TestSupportedFactoryVersionsAreExactlyV2ToV5(t *testing.T) {
+	if len(SupportedFactoryVersions) != 4 || !SupportedFactoryVersions["rwa-v5"] || !SupportedFactoryVersions["rwa-v2"] || !SupportedFactoryVersions["rwa-v3"] || !SupportedFactoryVersions["rwa-v4"] {
 		t.Errorf("SupportedFactoryVersions = %v", SupportedFactoryVersions)
 	}
 }

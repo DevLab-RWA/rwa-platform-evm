@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/rwa-platform/server/internal/api/dto"
-	"github.com/rwa-platform/server/internal/kyc"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/kyc"
 )
 
 const startKYCPath = "/api/v1/compliance/kyc/start"

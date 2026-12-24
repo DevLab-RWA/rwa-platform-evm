@@ -3,7 +3,7 @@ package keys
 import (
 	"testing"
 
-	"github.com/rwa-platform/server/internal/blockchain"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
 )
 
 func TestLoadUnknownModeErrors(t *testing.T) {

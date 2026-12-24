@@ -22,7 +22,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/rwa-platform/server/internal/shadow"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/shadow"
 )
 
 func main() {

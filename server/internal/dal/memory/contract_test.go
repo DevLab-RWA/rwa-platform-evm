@@ -3,7 +3,7 @@ package memory
 import (
 	"testing"
 
-	"github.com/rwa-platform/server/internal/dal/repotest"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repotest"
 )
 
 func TestRepositoryContract(t *testing.T) {

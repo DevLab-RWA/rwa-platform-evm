@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: Apache-2.0
 pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
@@ -8,6 +8,7 @@ import {IRWAFactory} from "../../src/interfaces/IRWAFactory.sol";
 import {RWAFactory} from "../../src/RWAFactory.sol";
 import {IncomeDistributor} from "../../src/IncomeDistributor.sol";
 import {RWAToken} from "../../src/RWAToken.sol";
+import {SupplyController} from "../../src/SupplyController.sol";
 import {Vault} from "../../src/Vault.sol";
 import {OraclePriceStrategy} from "../../src/pricing/OraclePriceStrategy.sol";
 import {MockAggregatorV3} from "../mocks/oracle/MockAggregatorV3.sol";
@@ -15,7 +16,7 @@ import {MockAggregatorV3} from "../mocks/oracle/MockAggregatorV3.sol";
 /// @notice Tests chain-31337 public-key fallback, ADMIN_TRANSFER_DELAY defaults/guards, strategy
 ///         env bounds and DeployFactory's inherited key guard; excludes E2EFlow's INVESTOR_PK guard
 /// @dev Keep all suite writes to DEPLOYER_PK, ADMIN_TRANSFER_DELAY, ALLOW_ZERO_ADMIN_TRANSFER_DELAY,
-///      STRATEGY_KIND, PURCHASE_SPREAD_BPS, PRICE_FEED, PRICE_MAX_AGE, DEALING_CUTOFF and PURCHASE_TIMEOUT
+///      AUDITOR_CHANGE_DELAY, ALLOW_ZERO_AUDITOR_CHANGE_DELAY, STRATEGY_KIND, PURCHASE_SPREAD_BPS, PRICE_FEED, PRICE_MAX_AGE, DEALING_CUTOFF and PURCHASE_TIMEOUT
 ///      in this test: vm.setEnv changes process-wide state, so parallel test functions could race.
 ///      _clearDeployEnv() removes dependence on the operator's exported values.
 contract DeployScriptTest is Test {
@@ -25,6 +26,8 @@ contract DeployScriptTest is Test {
         vm.setEnv("DEPLOYER_PK", "");
         vm.setEnv("ADMIN_TRANSFER_DELAY", "");
         vm.setEnv("ALLOW_ZERO_ADMIN_TRANSFER_DELAY", "");
+        vm.setEnv("AUDITOR_CHANGE_DELAY", "");
+        vm.setEnv("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "");
         vm.setEnv("STRATEGY_KIND", "");
         vm.setEnv("PURCHASE_SPREAD_BPS", "");
         vm.setEnv("PRICE_FEED", "");
@@ -43,6 +46,7 @@ contract DeployScriptTest is Test {
         (IRWAFactory.Deployment memory dep,,) = anvilScript.run();
         assertTrue(dep.token != address(0));
         assertEq(RWAToken(dep.token).defaultAdminDelay(), 0);
+        assertEq(SupplyController(dep.supplyController).auditorChangeDelay(), 0);
         IncomeDistributor distributor = IncomeDistributor(dep.incomeDistributor);
         assertEq(distributor.token(), dep.token);
         assertEq(distributor.getRoleMemberCount(distributor.INCOME_MANAGER_ROLE()), 1);
@@ -65,12 +69,13 @@ contract DeployScriptTest is Test {
         (dep,,) = successScript.run();
         assertTrue(dep.token != address(0));
         assertEq(RWAToken(dep.token).defaultAdminDelay(), 1 days);
+        assertEq(SupplyController(dep.supplyController).auditorChangeDelay(), 7 days);
 
         // 5. DeployFactory also accepts the explicit key
         DeployFactory successFactoryScript = new DeployFactory();
         RWAFactory factory = successFactoryScript.run();
         assertTrue(address(factory).code.length > 0);
-        assertEq(factory.version(), "rwa-v4");
+        assertEq(factory.version(), "rwa-v5");
 
         // 6. Reject explicit zero delay outside chain 31337
         vm.setEnv("ADMIN_TRANSFER_DELAY", "0");
@@ -105,8 +110,38 @@ contract DeployScriptTest is Test {
         wrapScript.run();
         vm.setEnv("ADMIN_TRANSFER_DELAY", "");
 
+        _assertAuditorDelayEnvGuards();
         _assertStrategyEnvGuards();
         _clearDeployEnv();
+    }
+
+    /// @dev Called only by the env-guard test to keep one writer
+    function _assertAuditorDelayEnvGuards() private {
+        vm.setEnv("AUDITOR_CHANGE_DELAY", "0");
+        Deploy zeroScript = new Deploy();
+        vm.expectRevert(abi.encodeWithSelector(DeployBase.RefusingZeroAuditorChangeDelayOnNonAnvilChain.selector, 1));
+        zeroScript.run();
+
+        vm.setEnv("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "true");
+        Deploy overrideScript = new Deploy();
+        (IRWAFactory.Deployment memory dep,,) = overrideScript.run();
+        assertEq(SupplyController(dep.supplyController).auditorChangeDelay(), 0);
+        vm.setEnv("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "");
+
+        // max + 1 would wrap to zero
+        uint256 overMax = uint256(type(uint48).max) + 1;
+        vm.setEnv("AUDITOR_CHANGE_DELAY", vm.toString(overMax));
+        Deploy overflowScript = new Deploy();
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                DeployBase.EnvValueOutOfRange.selector,
+                string("AUDITOR_CHANGE_DELAY"),
+                overMax,
+                uint256(type(uint48).max)
+            )
+        );
+        overflowScript.run();
+        vm.setEnv("AUDITOR_CHANGE_DELAY", "");
     }
 
     /// @dev Called only by the env-guard test to keep one writer
