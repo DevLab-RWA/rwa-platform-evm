@@ -17,8 +17,14 @@ import {MockERC20} from "../test/mocks/token/MockERC20.sol";
 /// Usage:
 ///   forge script script/Deploy.s.sol --broadcast --rpc-url http://localhost:8545 -vv
 ///
+/// On a public network add `--slow --skip-simulation --gas-estimate-multiplier 100`, so that the
+/// node sets the gas limits. Forge's own limit for factory.deploy() is higher than Ethereum allows
+/// for one transaction (EIP-7825), and too low where creating contracts costs more.
+///
 /// Env overrides configure the project; roles default to the `DEPLOYER_PK` account.
 /// `QUOTE_TOKEN` defaults to a new MockERC20("USD Coin", "USDC", 6).
+/// Only an absent variable gets its default: an empty or malformed value stops the script before
+/// it sends a transaction, and so does a mixed-case address with a wrong EIP-55 checksum.
 /// On chain ID 31337, `DEPLOYER_PK` defaults to public Anvil account 0 and
 /// `ADMIN_TRANSFER_DELAY` to 0. Elsewhere the key is required and the delay defaults to
 /// `PRODUCTION_MIN_ADMIN_TRANSFER_DELAY` (one day). See the guard errors below for
@@ -56,6 +62,12 @@ abstract contract DeployBase is Script {
 
     /// @dev Rejects env values above the destination field's range before narrowing
     error EnvValueOutOfRange(string name, uint256 value, uint256 max);
+
+    /// @dev The variable is set to an empty string
+    error EmptyEnvValue(string name);
+
+    /// @dev The address has mixed case but not the EIP-55 checksum, so a character is probably wrong
+    error AddressChecksumMismatch(string name);
 
     function _deployerPrivateKey() internal view returns (uint256) {
         if (block.chainid == ANVIL_CHAIN_ID) {
@@ -97,58 +109,93 @@ abstract contract DeployBase is Script {
 
         vm.stopBroadcast();
 
-        _logDeployment(factory, dep, quoteToken, deployer);
+        _logDeployment(factory, dep, config);
     }
 
     function _readConfig(address deployer) private view returns (IRWAFactory.ProjectConfig memory config) {
-        config.name = vm.envOr("TOKEN_NAME", string("Gold Bar Token"));
-        config.symbol = vm.envOr("TOKEN_SYMBOL", string("GBT"));
+        config.name = _env("TOKEN_NAME", string("Gold Bar Token"));
+        config.symbol = _env("TOKEN_SYMBOL", string("GBT"));
         config.decimals = uint8(_envBounded("TOKEN_DECIMALS", 18, type(uint8).max));
-        config.profileDigest = vm.envOr("PROFILE_DIGEST", keccak256("e2e-profile"));
-        config.projectId = vm.envOr("PROJECT_ID", keccak256("e2e-project"));
-        config.quoteToken = vm.envOr("QUOTE_TOKEN", address(0));
+        config.profileDigest = _env("PROFILE_DIGEST", keccak256("e2e-profile"));
+        config.projectId = _env("PROJECT_ID", keccak256("e2e-project"));
+        config.quoteToken = _env("QUOTE_TOKEN", address(0));
         // STRATEGY_KIND: 0 = Fixed (default), 1 = Oracle; Oracle defaults prices/pricer to zero
         bool oracle = _envBounded("STRATEGY_KIND", 0, 1) == 1;
         config.strategyKind = oracle ? IRWAFactory.StrategyKind.Oracle : IRWAFactory.StrategyKind.Fixed;
-        config.purchasePricePerWholeToken = vm.envOr("PURCHASE_PRICE", oracle ? uint256(0) : uint256(2_000_000));
-        config.redemptionPricePerWholeToken = vm.envOr("REDEMPTION_PRICE", oracle ? uint256(0) : uint256(1_950_000));
-        config.priceFeed = vm.envOr("PRICE_FEED", address(0));
+        config.purchasePricePerWholeToken = _env("PURCHASE_PRICE", oracle ? uint256(0) : uint256(2_000_000));
+        config.redemptionPricePerWholeToken = _env("REDEMPTION_PRICE", oracle ? uint256(0) : uint256(1_950_000));
+        config.priceFeed = _env("PRICE_FEED", address(0));
         config.priceMaxAge = uint64(_envBounded("PRICE_MAX_AGE", 0, type(uint64).max));
         config.purchaseSpreadBps = uint16(_envBounded("PURCHASE_SPREAD_BPS", 0, type(uint16).max));
         config.redemptionSpreadBps = uint16(_envBounded("REDEMPTION_SPREAD_BPS", 0, type(uint16).max));
-        config.sequencerUptimeFeed = vm.envOr("SEQUENCER_UPTIME_FEED", address(0));
+        config.sequencerUptimeFeed = _env("SEQUENCER_UPTIME_FEED", address(0));
         config.sequencerGracePeriod = uint64(_envBounded("SEQUENCER_GRACE_PERIOD", 0, type(uint64).max));
         // Oracle projects must set DEALING_CUTOFF to cover the maximum delay from valuation to publication
         config.dealingCutoff = uint64(_envBounded("DEALING_CUTOFF", 0, type(uint64).max));
-        config.minPurchaseQuote = vm.envOr("MIN_PURCHASE_QUOTE", uint256(0));
+        config.minPurchaseQuote = _env("MIN_PURCHASE_QUOTE", uint256(0));
         config.redemptionTimeout = uint64(_envBounded("REDEMPTION_TIMEOUT", 14 days, type(uint64).max));
         // Set PURCHASE_TIMEOUT above DEALING_CUTOFF plus the feed's longest normal update interval
         config.purchaseTimeout = uint64(_envBounded("PURCHASE_TIMEOUT", 7 days, type(uint64).max));
-        config.admin = vm.envOr("ADMIN", deployer);
-        config.auditor = vm.envOr("AUDITOR", deployer);
-        config.complianceOperator = vm.envOr("COMPLIANCE_OPERATOR", deployer);
-        config.pricer = vm.envOr("PRICER", oracle ? address(0) : deployer);
-        config.treasurer = vm.envOr("TREASURER", deployer);
-        config.redemptionManager = vm.envOr("REDEMPTION_MANAGER", deployer);
-        config.incomeManager = vm.envOr("INCOME_MANAGER", deployer);
-        config.treasury = vm.envOr("TREASURY", deployer);
+        config.admin = _env("ADMIN", deployer);
+        config.auditor = _env("AUDITOR", deployer);
+        config.complianceOperator = _env("COMPLIANCE_OPERATOR", deployer);
+        config.pricer = _env("PRICER", oracle ? address(0) : deployer);
+        config.treasurer = _env("TREASURER", deployer);
+        config.redemptionManager = _env("REDEMPTION_MANAGER", deployer);
+        config.incomeManager = _env("INCOME_MANAGER", deployer);
+        config.treasury = _env("TREASURY", deployer);
         config.adminTransferDelay = _adminTransferDelay();
         config.auditorChangeDelay = _auditorChangeDelay();
     }
 
     function _envBounded(string memory name, uint256 defaultValue, uint256 max) private view returns (uint256 value) {
-        value = vm.envOr(name, defaultValue);
+        value = _env(name, defaultValue);
         if (value > max) revert EnvValueOutOfRange(name, value, max);
+    }
+
+    /// @dev Used instead of vm.envOr, which also returns the default for a malformed value: a
+    ///      mistyped TREASURY would become the deployer. The vm.env* readers revert and name the variable.
+    function _env(string memory name, address defaultValue) private view returns (address value) {
+        if (!_isSet(name)) return defaultValue;
+        value = vm.envAddress(name);
+        string memory text = vm.envString(name);
+        // vm.contains also accepts the checksummed address without 0x; lower-case ones have no checksum
+        if (!vm.contains(vm.toString(value), text) && !vm.contains(vm.toLowercase(text), text)) {
+            revert AddressChecksumMismatch(name);
+        }
+    }
+
+    function _env(string memory name, uint256 defaultValue) private view returns (uint256) {
+        return _isSet(name) ? vm.envUint(name) : defaultValue;
+    }
+
+    function _env(string memory name, bytes32 defaultValue) private view returns (bytes32) {
+        return _isSet(name) ? vm.envBytes32(name) : defaultValue;
+    }
+
+    function _env(string memory name, bool defaultValue) private view returns (bool) {
+        return _isSet(name) ? vm.envBool(name) : defaultValue;
+    }
+
+    function _env(string memory name, string memory defaultValue) private view returns (string memory) {
+        return _isSet(name) ? vm.envString(name) : defaultValue;
+    }
+
+    /// @dev Virtual because tests cannot remove a variable from the environment
+    function _isSet(string memory name) internal view virtual returns (bool) {
+        if (!vm.envExists(name)) return false;
+        if (bytes(vm.envString(name)).length == 0) revert EmptyEnvValue(name);
+        return true;
     }
 
     /// @dev Applies the chain-dependent delay defaults and explicit zero-delay override documented above
     function _adminTransferDelay() private view returns (uint48) {
-        uint256 delay = vm.envOr(
+        uint256 delay = _env(
             "ADMIN_TRANSFER_DELAY", uint256(block.chainid == ANVIL_CHAIN_ID ? 0 : PRODUCTION_MIN_ADMIN_TRANSFER_DELAY)
         );
         // Check the bound before narrowing to uint48
         if (delay > type(uint48).max) revert AdminTransferDelayExceedsUint48(delay);
-        if (block.chainid != ANVIL_CHAIN_ID && delay == 0 && !vm.envOr("ALLOW_ZERO_ADMIN_TRANSFER_DELAY", false)) {
+        if (block.chainid != ANVIL_CHAIN_ID && delay == 0 && !_env("ALLOW_ZERO_ADMIN_TRANSFER_DELAY", false)) {
             revert RefusingZeroAdminTransferDelayOnNonAnvilChain(block.chainid);
         }
         // forge-lint: disable-next-line(unsafe-typecast)
@@ -160,17 +207,18 @@ abstract contract DeployBase is Script {
         uint256 delay = _envBounded(
             "AUDITOR_CHANGE_DELAY", block.chainid == ANVIL_CHAIN_ID ? 0 : DEFAULT_AUDITOR_CHANGE_DELAY, type(uint48).max
         );
-        if (block.chainid != ANVIL_CHAIN_ID && delay == 0 && !vm.envOr("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", false)) {
+        if (block.chainid != ANVIL_CHAIN_ID && delay == 0 && !_env("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", false)) {
             revert RefusingZeroAuditorChangeDelayOnNonAnvilChain(block.chainid);
         }
         // forge-lint: disable-next-line(unsafe-typecast)
         return uint48(delay);
     }
 
-    function _logDeployment(RWAFactory factory, IRWAFactory.Deployment memory dep, address quoteToken, address deployer)
-        private
-        pure
-    {
+    function _logDeployment(
+        RWAFactory factory,
+        IRWAFactory.Deployment memory dep,
+        IRWAFactory.ProjectConfig memory config
+    ) private pure {
         console2.log("=== RWA project deployed ===");
         console2.log("factory           ", address(factory));
         console2.log("token             ", dep.token);
@@ -180,8 +228,16 @@ abstract contract DeployBase is Script {
         console2.log("redemptionEscrow  ", dep.redemptionEscrow);
         console2.log("strategy          ", dep.strategy);
         console2.log("incomeDistributor ", dep.incomeDistributor);
-        console2.log("quoteToken        ", quoteToken);
-        console2.log("admin/auditor/etc ", deployer);
+        console2.log("quoteToken        ", config.quoteToken);
+        console2.log("=== Roles and treasury ===");
+        console2.log("admin             ", config.admin);
+        console2.log("auditor           ", config.auditor);
+        console2.log("complianceOperator", config.complianceOperator);
+        console2.log("pricer            ", config.pricer);
+        console2.log("treasurer         ", config.treasurer);
+        console2.log("redemptionManager ", config.redemptionManager);
+        console2.log("incomeManager     ", config.incomeManager);
+        console2.log("treasury          ", config.treasury);
     }
 }
 

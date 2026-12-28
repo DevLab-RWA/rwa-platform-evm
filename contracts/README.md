@@ -86,6 +86,10 @@ For local/staging use, `script/Deploy.s.sol` creates a factory and project toget
 forge script script/DeployFactory.s.sol --rpc-url <your-rpc-url> --broadcast -vv
 ```
 
+On a public network add `--slow --skip-simulation --gas-estimate-multiplier 100`. The node then sets
+the gas limits. Forge calculates them with prices that are too low for networks where creating
+contracts costs more, such as Sepolia and Hoodi since the Glamsterdam upgrade.
+
 The only input is `DEPLOYER_PK`; fund its account to deploy the helpers and factory.
 On chain ID `31337`, the key defaults to public Anvil account 0. Elsewhere it is required or
 `RefusingAnvilKeyFallbackOnNonAnvilChain` reverts before broadcasting.
@@ -316,6 +320,10 @@ It predates `OraclePriceStrategy` and `IncomeDistributor`; rerun analysis before
   `DEPLOYER_PK` account and `QUOTE_TOKEN` to a fresh mock. Public Anvil keys are defaults only
   on chain ID `31337`; other chain IDs require explicit `DEPLOYER_PK` and, for `E2EFlow.s.sol`,
   `INVESTOR_PK`, or `RefusingAnvilKeyFallbackOnNonAnvilChain` reverts.
+  Only an absent variable gets its default. An empty or malformed value, or a mixed-case address
+  with a wrong checksum, stops `Deploy.s.sol` before it sends a transaction.
+  On a public network add `--slow --skip-simulation --gas-estimate-multiplier 100` here too: Forge's
+  own gas limit for `factory.deploy` is above the 16,777,216 that Ethereum allows for one transaction.
   `MIN_PURCHASE_QUOTE` defaults to 0, `INCOME_MANAGER` to the deployer, `REDEMPTION_TIMEOUT` to 14
   days and `PURCHASE_TIMEOUT` to 7 days. `STRATEGY_KIND=1` selects `OraclePriceStrategy`. Configure
   it with `PRICE_FEED`, `PRICE_MAX_AGE`, `DEALING_CUTOFF`, `PURCHASE_SPREAD_BPS` and

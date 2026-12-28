@@ -18,6 +18,8 @@ import {RedemptionEscrowDeployer} from "../src/factory/RedemptionEscrowDeployer.
 /// Usage:
 ///   forge script script/DeployFactory.s.sol --rpc-url <url> --broadcast -vv
 ///
+/// On a public network add `--slow --skip-simulation --gas-estimate-multiplier 100`; see Deploy.s.sol.
+///
 /// Env vars:
 ///   DEPLOYER_PK  Broadcast key; defaults to public Anvil account 0 on chain 31337.
 ///                Required elsewhere or RefusingAnvilKeyFallbackOnNonAnvilChain reverts.
