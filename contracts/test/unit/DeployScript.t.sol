@@ -13,27 +13,65 @@ import {Vault} from "../../src/Vault.sol";
 import {OraclePriceStrategy} from "../../src/pricing/OraclePriceStrategy.sol";
 import {MockAggregatorV3} from "../mocks/oracle/MockAggregatorV3.sol";
 
+/// @dev There is no unsetEnv cheatcode, so the value "unset" stands for an absent variable
+contract DeployWithUnset is Deploy {
+    function _isSet(string memory name) internal view override returns (bool) {
+        return super._isSet(name) && !vm.contains(vm.envString(name), "unset");
+    }
+}
+
 /// @notice Tests chain-31337 public-key fallback, ADMIN_TRANSFER_DELAY defaults/guards, strategy
-///         env bounds and DeployFactory's inherited key guard; excludes E2EFlow's INVESTOR_PK guard
-/// @dev Keep all suite writes to DEPLOYER_PK, ADMIN_TRANSFER_DELAY, ALLOW_ZERO_ADMIN_TRANSFER_DELAY,
-///      AUDITOR_CHANGE_DELAY, ALLOW_ZERO_AUDITOR_CHANGE_DELAY, STRATEGY_KIND, PURCHASE_SPREAD_BPS, PRICE_FEED, PRICE_MAX_AGE, DEALING_CUTOFF and PURCHASE_TIMEOUT
-///      in this test: vm.setEnv changes process-wide state, so parallel test functions could race.
+///         env bounds, empty and malformed env values and DeployFactory's inherited key guard;
+///         excludes E2EFlow's INVESTOR_PK guard
+/// @dev Keep all suite writes to the variables of DeployBase in this test: vm.setEnv changes
+///      process-wide state, so parallel test functions could race.
 ///      _clearDeployEnv() removes dependence on the operator's exported values.
 contract DeployScriptTest is Test {
-    /// @dev Empty values make vm.envOr use its default and vm.envUint revert into the key guard;
-    ///      use them to simulate unset variables without an unsetEnv cheatcode
+    string[11] private _addressVars = [
+        "ADMIN",
+        "AUDITOR",
+        "COMPLIANCE_OPERATOR",
+        "PRICER",
+        "TREASURER",
+        "REDEMPTION_MANAGER",
+        "INCOME_MANAGER",
+        "TREASURY",
+        "QUOTE_TOKEN",
+        "PRICE_FEED",
+        "SEQUENCER_UPTIME_FEED"
+    ];
+    string[18] private _otherVars = [
+        "TOKEN_NAME",
+        "TOKEN_SYMBOL",
+        "TOKEN_DECIMALS",
+        "PROFILE_DIGEST",
+        "PROJECT_ID",
+        "STRATEGY_KIND",
+        "PURCHASE_PRICE",
+        "REDEMPTION_PRICE",
+        "PRICE_MAX_AGE",
+        "PURCHASE_SPREAD_BPS",
+        "REDEMPTION_SPREAD_BPS",
+        "SEQUENCER_GRACE_PERIOD",
+        "DEALING_CUTOFF",
+        "MIN_PURCHASE_QUOTE",
+        "REDEMPTION_TIMEOUT",
+        "PURCHASE_TIMEOUT",
+        "ADMIN_TRANSFER_DELAY",
+        "AUDITOR_CHANGE_DELAY"
+    ];
+
+    /// @dev An empty DEPLOYER_PK makes vm.envOr use its default and vm.envUint revert into the key guard
     function _clearDeployEnv() private {
         vm.setEnv("DEPLOYER_PK", "");
-        vm.setEnv("ADMIN_TRANSFER_DELAY", "");
-        vm.setEnv("ALLOW_ZERO_ADMIN_TRANSFER_DELAY", "");
-        vm.setEnv("AUDITOR_CHANGE_DELAY", "");
-        vm.setEnv("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "");
-        vm.setEnv("STRATEGY_KIND", "");
-        vm.setEnv("PURCHASE_SPREAD_BPS", "");
-        vm.setEnv("PRICE_FEED", "");
-        vm.setEnv("PRICE_MAX_AGE", "");
-        vm.setEnv("DEALING_CUTOFF", "");
-        vm.setEnv("PURCHASE_TIMEOUT", "");
+        for (uint256 i = 0; i < _addressVars.length; i++) {
+            vm.setEnv(_addressVars[i], "unset");
+        }
+        for (uint256 i = 0; i < _otherVars.length; i++) {
+            vm.setEnv(_otherVars[i], "unset");
+        }
+        vm.setEnv("ALLOW_ZERO_ADMIN_TRANSFER_DELAY", "unset");
+        vm.setEnv("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "unset");
     }
 
     function test_deployScripts_anvilKeyFallbackAndAdminDelayGuards() public {
@@ -42,7 +80,7 @@ contract DeployScriptTest is Test {
 
         // 1. Chain 31337 defaults to the public Anvil key and zero admin delay
         assertEq(block.chainid, 31337);
-        Deploy anvilScript = new Deploy();
+        Deploy anvilScript = new DeployWithUnset();
         (IRWAFactory.Deployment memory dep,,) = anvilScript.run();
         assertTrue(dep.token != address(0));
         assertEq(RWAToken(dep.token).defaultAdminDelay(), 0);
@@ -54,7 +92,7 @@ contract DeployScriptTest is Test {
         vm.chainId(1); // pretend this is mainnet
 
         // 2. Other chain IDs require DEPLOYER_PK
-        Deploy revertScript = new Deploy();
+        Deploy revertScript = new DeployWithUnset();
         vm.expectRevert(abi.encodeWithSelector(DeployBase.RefusingAnvilKeyFallbackOnNonAnvilChain.selector, 1));
         revertScript.run();
 
@@ -65,7 +103,7 @@ contract DeployScriptTest is Test {
 
         // 4. An explicit key permits deployment; unset delay defaults to one day
         vm.setEnv("DEPLOYER_PK", "0x1234567890123456789012345678901234567890123456789012345678901234");
-        Deploy successScript = new Deploy();
+        Deploy successScript = new DeployWithUnset();
         (dep,,) = successScript.run();
         assertTrue(dep.token != address(0));
         assertEq(RWAToken(dep.token).defaultAdminDelay(), 1 days);
@@ -79,59 +117,125 @@ contract DeployScriptTest is Test {
 
         // 6. Reject explicit zero delay outside chain 31337
         vm.setEnv("ADMIN_TRANSFER_DELAY", "0");
-        Deploy zeroDelayScript = new Deploy();
+        Deploy zeroDelayScript = new DeployWithUnset();
         vm.expectRevert(abi.encodeWithSelector(DeployBase.RefusingZeroAdminTransferDelayOnNonAnvilChain.selector, 1));
         zeroDelayScript.run();
 
         // 7. Accept zero delay with the explicit override
         vm.setEnv("ALLOW_ZERO_ADMIN_TRANSFER_DELAY", "true");
-        Deploy overrideScript = new Deploy();
+        Deploy overrideScript = new DeployWithUnset();
         (dep,,) = overrideScript.run();
         assertEq(RWAToken(dep.token).defaultAdminDelay(), 0);
 
         // 8. Accept type(uint48).max unchanged
         vm.setEnv("ADMIN_TRANSFER_DELAY", vm.toString(uint256(type(uint48).max)));
-        Deploy maxDelayScript = new Deploy();
+        Deploy maxDelayScript = new DeployWithUnset();
         (dep,,) = maxDelayScript.run();
         assertEq(RWAToken(dep.token).defaultAdminDelay(), type(uint48).max);
 
         // 9. Reject max + 1 before it wraps to zero
         uint256 overMax = uint256(type(uint48).max) + 1;
         vm.setEnv("ADMIN_TRANSFER_DELAY", vm.toString(overMax));
-        Deploy overflowScript = new Deploy();
+        Deploy overflowScript = new DeployWithUnset();
         vm.expectRevert(abi.encodeWithSelector(DeployBase.AdminTransferDelayExceedsUint48.selector, overMax));
         overflowScript.run();
 
         // 10. Reject larger values that would also wrap to zero
         uint256 wrapsToZero = overMax * 3;
         vm.setEnv("ADMIN_TRANSFER_DELAY", vm.toString(wrapsToZero));
-        Deploy wrapScript = new Deploy();
+        Deploy wrapScript = new DeployWithUnset();
         vm.expectRevert(abi.encodeWithSelector(DeployBase.AdminTransferDelayExceedsUint48.selector, wrapsToZero));
         wrapScript.run();
-        vm.setEnv("ADMIN_TRANSFER_DELAY", "");
+        vm.setEnv("ADMIN_TRANSFER_DELAY", "unset");
 
+        _assertMalformedEnvIsRefused();
+        _assertRoleHoldersFromEnv();
         _assertAuditorDelayEnvGuards();
         _assertStrategyEnvGuards();
         _clearDeployEnv();
     }
 
+    /// @dev Called only by the env-guard test to keep one writer. No bad value may fall back to a default.
+    function _assertMalformedEnvIsRefused() private {
+        Deploy script = new DeployWithUnset();
+        for (uint256 i = 0; i < _addressVars.length; i++) {
+            string memory name = _addressVars[i];
+            _assertEmptyIsRefused(script, name);
+            _assertRefused(script, name, "0x70997970C51812dc3A010C7d01b50e0d17dc79C"); // one character short
+            _assertRefused(script, name, " 0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
+            _assertRefused(script, name, "treasury.eth");
+
+            // The last character is wrong, so the checksum is too
+            vm.setEnv(name, "0x70997970C51812dc3A010C7d01b50e0d17dc79C9");
+            vm.expectRevert(abi.encodeWithSelector(DeployBase.AddressChecksumMismatch.selector, name));
+            script.run();
+            vm.setEnv(name, "unset");
+        }
+        for (uint256 i = 0; i < _otherVars.length; i++) {
+            _assertEmptyIsRefused(script, _otherVars[i]);
+            if (i > 1) _assertRefused(script, _otherVars[i], "2_000_000"); // any text is a valid name or symbol
+        }
+        _assertRefused(script, "PROFILE_DIGEST", "0xabc1");
+
+        vm.setEnv("ADMIN_TRANSFER_DELAY", "0");
+        _assertRefused(script, "ALLOW_ZERO_ADMIN_TRANSFER_DELAY", "ture");
+        vm.setEnv("ADMIN_TRANSFER_DELAY", "unset");
+        vm.setEnv("AUDITOR_CHANGE_DELAY", "0");
+        _assertRefused(script, "ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "ture");
+        vm.setEnv("AUDITOR_CHANGE_DELAY", "unset");
+    }
+
+    function _assertEmptyIsRefused(Deploy script, string memory name) private {
+        vm.setEnv(name, "");
+        vm.expectRevert(abi.encodeWithSelector(DeployBase.EmptyEnvValue.selector, name));
+        script.run();
+        vm.setEnv(name, "unset");
+    }
+
+    /// @dev The text of a cheatcode error depends on the Forge version, but it names the variable
+    function _assertRefused(Deploy script, string memory name, string memory value) private {
+        vm.setEnv(name, value);
+        try script.run() {
+            fail(string.concat(name, " accepted ", value));
+        } catch (bytes memory reason) {
+            assertTrue(vm.contains(string(reason), string.concat("$", name)), string.concat(name, " is not named"));
+        }
+        vm.setEnv(name, "unset");
+    }
+
+    /// @dev Called only by the env-guard test to keep one writer
+    function _assertRoleHoldersFromEnv() private {
+        // With a checksum, in lower case and without 0x
+        vm.setEnv("ADMIN", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8");
+        vm.setEnv("AUDITOR", "0x3c44cdddb6a900fa2b585dd299e03d12fa4293bc");
+        vm.setEnv("TREASURY", "90F79bf6EB2c4f870365E785982E1f101E93b906");
+        Deploy script = new DeployWithUnset();
+        (IRWAFactory.Deployment memory dep,,) = script.run();
+        assertEq(RWAToken(dep.token).defaultAdmin(), 0x70997970C51812dc3A010C7d01b50e0d17dc79C8);
+        assertEq(SupplyController(dep.supplyController).auditor(), 0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC);
+        assertEq(Vault(dep.vault).treasury(), 0x90F79bf6EB2c4f870365E785982E1f101E93b906);
+        vm.setEnv("ADMIN", "unset");
+        vm.setEnv("AUDITOR", "unset");
+        vm.setEnv("TREASURY", "unset");
+    }
+
     /// @dev Called only by the env-guard test to keep one writer
     function _assertAuditorDelayEnvGuards() private {
         vm.setEnv("AUDITOR_CHANGE_DELAY", "0");
-        Deploy zeroScript = new Deploy();
+        Deploy zeroScript = new DeployWithUnset();
         vm.expectRevert(abi.encodeWithSelector(DeployBase.RefusingZeroAuditorChangeDelayOnNonAnvilChain.selector, 1));
         zeroScript.run();
 
         vm.setEnv("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "true");
-        Deploy overrideScript = new Deploy();
+        Deploy overrideScript = new DeployWithUnset();
         (IRWAFactory.Deployment memory dep,,) = overrideScript.run();
         assertEq(SupplyController(dep.supplyController).auditorChangeDelay(), 0);
-        vm.setEnv("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "");
+        vm.setEnv("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "unset");
 
         // max + 1 would wrap to zero
         uint256 overMax = uint256(type(uint48).max) + 1;
         vm.setEnv("AUDITOR_CHANGE_DELAY", vm.toString(overMax));
-        Deploy overflowScript = new Deploy();
+        Deploy overflowScript = new DeployWithUnset();
         vm.expectRevert(
             abi.encodeWithSelector(
                 DeployBase.EnvValueOutOfRange.selector,
@@ -141,14 +245,14 @@ contract DeployScriptTest is Test {
             )
         );
         overflowScript.run();
-        vm.setEnv("AUDITOR_CHANGE_DELAY", "");
+        vm.setEnv("AUDITOR_CHANGE_DELAY", "unset");
     }
 
     /// @dev Called only by the env-guard test to keep one writer
     function _assertStrategyEnvGuards() private {
         // 11. Reject unknown STRATEGY_KIND values
         vm.setEnv("STRATEGY_KIND", "2");
-        Deploy kindScript = new Deploy();
+        Deploy kindScript = new DeployWithUnset();
         vm.expectRevert(
             abi.encodeWithSelector(
                 DeployBase.EnvValueOutOfRange.selector, string("STRATEGY_KIND"), uint256(2), uint256(1)
@@ -163,7 +267,7 @@ contract DeployScriptTest is Test {
         vm.setEnv("PRICE_MAX_AGE", "3600");
         vm.setEnv("DEALING_CUTOFF", "7200");
         vm.setEnv("PURCHASE_SPREAD_BPS", "70000");
-        Deploy spreadScript = new Deploy();
+        Deploy spreadScript = new DeployWithUnset();
         vm.expectRevert(
             abi.encodeWithSelector(
                 DeployBase.EnvValueOutOfRange.selector,
@@ -173,10 +277,10 @@ contract DeployScriptTest is Test {
             )
         );
         spreadScript.run();
-        vm.setEnv("PURCHASE_SPREAD_BPS", "");
+        vm.setEnv("PURCHASE_SPREAD_BPS", "unset");
 
         // 13. Oracle uses zero defaults for Fixed-only price and pricer fields
-        Deploy oracleScript = new Deploy();
+        Deploy oracleScript = new DeployWithUnset();
         (IRWAFactory.Deployment memory dep,,) = oracleScript.run();
         assertEq(OraclePriceStrategy(dep.strategy).feed(), address(priceFeed));
         assertEq(OraclePriceStrategy(dep.strategy).maxAge(), 3600);
@@ -187,9 +291,9 @@ contract DeployScriptTest is Test {
 
         // An explicit PURCHASE_TIMEOUT overrides the default
         vm.setEnv("PURCHASE_TIMEOUT", "172800");
-        Deploy timeoutScript = new Deploy();
+        Deploy timeoutScript = new DeployWithUnset();
         (dep,,) = timeoutScript.run();
         assertEq(Vault(dep.vault).purchaseTimeout(), 2 days);
-        vm.setEnv("PURCHASE_TIMEOUT", "");
+        vm.setEnv("PURCHASE_TIMEOUT", "unset");
     }
 }

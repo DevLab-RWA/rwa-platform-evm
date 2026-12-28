@@ -148,8 +148,16 @@ a rescue function. Recovery requires the quote-token issuer to lift the restrict
      single run and logs their addresses. Roles default to the deployer, and omitting
      `QUOTE_TOKEN` deploys mock USDC. `AUDITOR_CHANGE_DELAY` defaults to 0 on Anvil and 7 days
      elsewhere; 0 elsewhere needs `ALLOW_ZERO_AUDITOR_CHANGE_DELAY=true`. Set the script's role
-     and quote-token variables outside a local chain. For server adoption, configure the new `contract.factory_address`, broadcast
+     and quote-token variables outside a local chain. An empty or malformed value stops the script,
+     but a misspelled variable name does not: compare the role holders it logs with your plan
+     before you use the project. On a public network, use the gas flags from the script's header.
+     For server adoption, configure the new `contract.factory_address`, broadcast
      from `security.admin_address` and set `ADMIN` to that same address.
+
+   Either way the project is deployed in one large transaction. It needs about 16.7 million gas with a
+   short token name, close to the 16,777,216 that Ethereum allows for one transaction. After the
+   Glamsterdam upgrade, which Sepolia and Hoodi already have, it needs about 121 million. Use a node
+   that can estimate such a transaction: some stop at 50 million.
 
 4. Wait for verification before using the stack. With `security.admin_address` configured, the
    server adopts only a deployment emitted by `contract.factory_address` whose transaction

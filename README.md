@@ -172,7 +172,7 @@ and the [shadow replay and soak tests](docs/operator/soak-runbook.md).
 8. `chain.*` - target RPC/id/confirmations and required fee caps (`max_fee_per_gas_wei` etc.).
 9. Deploy the factory on the target chain; set `contract.factory_address` and
    `contract.start_block` from the output:
-   `DEPLOYER_PK=0x… forge script script/DeployFactory.s.sol --rpc-url <chain-rpc> --broadcast -vv`
+   `DEPLOYER_PK=0x… forge script script/DeployFactory.s.sol --rpc-url <chain-rpc> --broadcast --slow --skip-simulation --gas-estimate-multiplier 100 -vv`
 10. Build and run behind TLS / a reverse proxy: `make platform`, then
     `./server/bin/platform --config ./server/config.yaml`.
 
