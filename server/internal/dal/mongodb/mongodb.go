@@ -269,6 +269,13 @@ func EnsureIndexes(ctx context.Context, db *mongo.Database) error {
 	if err != nil {
 		return err
 	}
+	// GetByTxHash
+	_, err = db.Collection(collTransactions).Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "chainId", Value: 1}, {Key: "txHash", Value: 1}},
+	})
+	if err != nil {
+		return err
+	}
 	// The partial replaces index serves ListReplacements without indexing non-replacement
 	// rows
 	_, err = db.Collection(collTransactions).Indexes().CreateOne(ctx, mongo.IndexModel{

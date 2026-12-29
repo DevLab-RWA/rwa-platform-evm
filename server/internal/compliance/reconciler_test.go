@@ -2,6 +2,8 @@ package compliance
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -23,6 +25,8 @@ type reconcilerFixture struct {
 	txRepo *memory.TransactionRepository
 	client *blockchain.FakeClient
 	txs    blockchain.TxManager
+	signer blockchain.Signer
+	from   common.Address
 }
 
 func newReconcilerFixture(t *testing.T) *reconcilerFixture {
@@ -35,8 +39,11 @@ func newReconcilerFixture(t *testing.T) *reconcilerFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	status := NewStatusService(txs, common.HexToAddress("0x00000000000000000000000000000000C0A1"), blockchain.NewStaticKeySigner(priv))
+	signer := blockchain.NewStaticKeySigner(priv)
+	status := NewStatusService(txs, common.HexToAddress("0x00000000000000000000000000000000C0A1"), signer)
 	return &reconcilerFixture{
+		signer: signer,
+		from:   crypto.PubkeyToAddress(priv.PublicKey),
 		r:      NewWebhookReconciler(events, txRepo, status),
 		events: events,
 		txRepo: txRepo,
@@ -376,4 +383,154 @@ func submittedStatus(t *testing.T, tx *models.Transaction) (common.Address, int6
 		t.Fatalf("calldata is %d bytes, want a setStatus call of 100", len(raw))
 	}
 	return common.BytesToAddress(raw[4:36]), new(big.Int).SetBytes(raw[36:68]).Int64()
+}
+
+// Events without a decision must not displace one, in either order of delivery
+func TestPendingEventKeepsUnsentDecision(t *testing.T) {
+	const addr = "0x00000000000000000000000000000000000000A1"
+	for _, outcome := range []string{"Allowed", "Blocked"} {
+		for name, pendingFirst := range map[string]bool{"decision first": false, "decision delayed": true} {
+			t.Run(outcome+" "+name, func(t *testing.T) {
+				ctx := context.Background()
+				f := newReconcilerFixture(t)
+				svc := NewWebhookService(f.events, memory.NewInvestorRepository(), testSecret)
+				process := func(id, status string, age time.Duration) {
+					t.Helper()
+					wp := validPayload(id, addr, status)
+					wp.OccurredAt = time.Now().Add(-age).Unix()
+					raw, err := json.Marshal(wp)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := svc.Process(ctx, raw, sign(raw, testSecret), true); err != nil {
+						t.Fatalf("%s: %v", id, err)
+					}
+				}
+				if pendingFirst {
+					process("evt-pending", "Pending", 0)
+				}
+				process("evt-decision", outcome, time.Minute)
+				if !pendingFirst {
+					process("evt-pending", "Pending", 0)
+				}
+				if waiting, err := svc.ApprovalInFlight(ctx, addr); err != nil || waiting != (outcome == "Allowed") {
+					t.Errorf("ApprovalInFlight = %v, %v", waiting, err)
+				}
+				if err := f.r.Reconcile(ctx); err != nil {
+					t.Fatal(err)
+				}
+				events, err := f.events.List(ctx)
+				if err != nil || len(events) != 2 {
+					t.Fatal(events, err)
+				}
+				for _, e := range events {
+					want := models.KYCApplyRecorded
+					if e.EventID == "evt-decision" {
+						want = models.KYCApplyApplying
+					}
+					if e.ApplyStatus != want {
+						t.Errorf("%s is %s, want %s", e.EventID, e.ApplyStatus, want)
+					}
+				}
+			})
+		}
+	}
+}
+
+// tick runs what the platform's background loops run
+func (f *reconcilerFixture) tick(t *testing.T) {
+	t.Helper()
+	if err := f.txs.RefreshStatuses(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.r.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *reconcilerFixture) mine(tx *models.Transaction) {
+	f.client.SetReceipt(common.HexToHash(tx.TxHash), &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(90)})
+	f.client.SetNonce(f.from, tx.Nonce+1)
+	f.client.SetMinedNonce(f.from, tx.Nonce+1)
+}
+
+// A decision is applied when its transaction's fee was raised, whichever of the two
+// transactions is mined
+func TestReconcilerFollowsReplacedTransaction(t *testing.T) {
+	ctx := context.Background()
+	for _, originalMined := range []bool{false, true} {
+		t.Run(fmt.Sprintf("original mined %v", originalMined), func(t *testing.T) {
+			f := newReconcilerFixture(t)
+			f.seedAccepted(t, "evt", "0x00000000000000000000000000000000000000D1", "p", "evt", "Blocked", time.Now().UTC())
+			f.tick(t)
+			original, err := f.txRepo.Get(ctx, f.get(t, "evt").TxID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			replacement, err := f.txs.Replace(ctx, original.ID, f.signer, 20)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.tick(t)
+
+			mined := replacement
+			if originalMined {
+				mined = original
+			}
+			f.mine(mined)
+			for i := 0; i < 3; i++ {
+				f.tick(t)
+			}
+			if got := f.get(t, "evt"); got.ApplyStatus != models.KYCApplyApplied || got.TxID != mined.ID {
+				t.Errorf("event is %s with transaction %s, want applied with %s", got.ApplyStatus, got.TxID, mined.ID)
+			}
+			if len(f.client.SentTxs) != 2 {
+				t.Errorf("sent %d transactions, want the original and its replacement", len(f.client.SentTxs))
+			}
+		})
+	}
+}
+
+// A decision is sent again when another transaction took its nonce, also after a
+// replacement
+func TestReconcilerRetriesAfterNonceConsumedExternally(t *testing.T) {
+	ctx := context.Background()
+	for _, replaced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replaced %v", replaced), func(t *testing.T) {
+			f := newReconcilerFixture(t)
+			f.seedAccepted(t, "evt", "0x00000000000000000000000000000000000000D2", "p", "evt", "Blocked", time.Now().UTC())
+			f.tick(t)
+			lost, err := f.txRepo.Get(ctx, f.get(t, "evt").TxID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replaced {
+				if lost, err = f.txs.Replace(ctx, lost.ID, f.signer, 20); err != nil {
+					t.Fatal(err)
+				}
+				f.tick(t)
+			}
+			sent := len(f.client.SentTxs)
+
+			f.client.SetNonce(f.from, lost.Nonce+1)
+			f.client.SetMinedNonce(f.from, lost.Nonce+1)
+			for i := 0; i < 4; i++ {
+				f.tick(t)
+			}
+			if got := len(f.client.SentTxs) - sent; got != 1 {
+				t.Fatalf("sent %d transactions after the nonce was lost, want 1", got)
+			}
+			retry := f.client.SentTxs[sent]
+			if retry.Nonce() != lost.Nonce+1 {
+				t.Errorf("retry nonce = %d, want %d", retry.Nonce(), lost.Nonce+1)
+			}
+			f.mine(&models.Transaction{TxHash: retry.Hash().Hex(), Nonce: retry.Nonce()})
+			for i := 0; i < 2; i++ {
+				f.tick(t)
+			}
+			if got := f.get(t, "evt"); got.ApplyStatus != models.KYCApplyApplied {
+				t.Errorf("event is %s, want applied after the retry was mined", got.ApplyStatus)
+			}
+		})
+	}
 }

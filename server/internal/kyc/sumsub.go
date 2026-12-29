@@ -226,23 +226,23 @@ func (p *sumsubProvider) verifyDigest(body []byte, headers http.Header) bool {
 	return hmac.Equal(expected, given)
 }
 
-// sumsubEventID uses correlationId, falling back to
-// applicant/type/review-status/timestamp so distinct reviews do not share the
-// deduplication key
+// sumsubEventID joins the fields that together identify one event. Several events of one
+// operation can share a correlationId, so it is not enough alone.
 func sumsubEventID(wh sumsubWebhook) (string, error) {
-	if wh.CorrelationID != "" {
-		return wh.CorrelationID, nil
-	}
 	ts := wh.CreatedAtMs
 	if ts == "" {
 		ts = wh.CreatedAt
 	}
 	if ts == "" {
 		return "", fmt.Errorf(
-			"%w: sumsub webhook has neither a correlationId nor a creation timestamp to derive a stable event id from",
+			"%w: sumsub webhook has no creation timestamp to derive a stable event id from",
 			ErrMissingTimestamp)
 	}
-	return strings.Join([]string{wh.ApplicantID, wh.Type, wh.ReviewStatus, ts}, "|"), nil
+	parts := []string{wh.ApplicantID, wh.Type, wh.ReviewStatus, ts}
+	if wh.CorrelationID != "" {
+		parts = append(parts, wh.CorrelationID)
+	}
+	return strings.Join(parts, "|"), nil
 }
 
 // sumsubOccurredAt parses provider createdAtMs or createdAt into Unix seconds and

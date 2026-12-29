@@ -180,6 +180,11 @@ a rescue function. Recovery requires the quote-token issuer to lift the restrict
 
    Passing verification sets the project to `Active`. A failed check records `Failed` with a
    reason; the Security screen shows the results, including `bytecodeVerified` and `roles`.
+   A project adopted into an empty database after months of use fails when prices, the treasury,
+   the auditor, the strategy or role holders have changed since the deployment. Compare each
+   difference with the changes you made, then run
+   `opsctl --config <path> project accept-changes`. It lists the accepted differences and still
+   refuses contracts whose fixed wiring does not match.
    Production requires `security.admin_address`. In development, an empty value skips both
    admin-binding checks and allows matching-profile deployments from any sender, with a log
    warning.
@@ -432,11 +437,12 @@ acceptance checks still apply before a decision is relayed:
 
 Monitoring raises `kyc_monitoring_hit` (§5). With the default `kyc.monitoring_action: alert`,
 it does not submit a block. `block` also queues a Blocked decision for a Sumsub hit on an
-unexpired Allowed wallet. The alert reports whether recording succeeded; on-chain submission
+unexpired Allowed wallet or on one whose approval is still being sent. The alert reports whether recording succeeded; on-chain submission
 still goes through the webhook outbox. Walletless Onfido signals stay alert-only:
 
 - Sumsub: `applicantOnHold`, or `applicantPending` with `reviewMode` `ongoingAml`, alerts after
-  accepted, deduplicated delivery if the read-model wallet is still Allowed and unexpired.
+  accepted, deduplicated delivery if the read-model wallet is still Allowed and unexpired or its
+  approval is still being sent.
   First reviews without approval raise none. In `alert` mode, review and issue a FINAL
   rejection in Sumsub or block confirmed matches manually.
 - Onfido: `watchlist_monitor.matches_updated` identifies a monitor rather than a wallet.
@@ -629,6 +635,7 @@ audit-log write. Repeated findings are counted on each check rather than dedupli
 | `funded_claim_failure`     | Funded, unclaimed age reaches `alerts.funded_claim_failure_sla` (default 24h), measured from when the server indexed the funding event             | 5 minutes                                              |
 | `pending_purchase_sla`     | A purchase order's Pending age reaches `alerts.pending_purchase_sla` (default 24h): no round has priced it or no keeper has settled it (§4f)       | 5 minutes                                              |
 | `auditor_change_scheduled` | an auditor change is scheduled and not yet accepted or cancelled (§4a)                                                                             | 5 minutes                                              |
+| `transaction_blocked`      | a transaction is in `needs_intervention` and blocks its signing key (§6)                                                                           | 5 minutes                                              |
 | `config_drift`             | contract wiring differs from the expected project state (§7a)                                                                                      | 5 minutes                                              |
 | `storage_degraded`         | MongoDB ping fails                                                                                                                                 | 30 seconds, when using MongoDB                         |
 | `kyc_monitoring_hit`       | an accepted Sumsub monitoring decision concerns a projected Allowed wallet, or an Onfido monitor reports changed matches (§4c)                     | accepted Sumsub decisions; each Onfido signal delivery |
@@ -693,14 +700,14 @@ Stop the platform, then run `cmd/reindex --config <path>`. It requests confirmat
 skips the prompt. It deletes indexed events for the project's contracts, resets the chain's
 checkpoint and retained block hashes, and clears purchases, redemption requests and the income
 read models. The affected stores are `chain_events`, `indexer_checkpoints`,
-`indexer_block_hashes`, `purchases`, `redemption_requests`, `income_distributions` and
-`income_claims`. Prepared income snapshots (`income_preparations`) are kept. Events are read
+`indexer_block_hashes`, `purchases`, `purchase_orders`, `redemption_requests`,
+`income_distributions` and `income_claims`. Prepared income snapshots (`income_preparations`) are kept. Events are read
 again from `contract.start_block`, which must be at or below the factory deployment block.
 Start the platform and wait until the checkpoint reaches the chain head.
 
-The running platform's indexer and reconciliation loops rebuild the read models. Asset
-profiles, investor ownership flags and audit logs are preserved. Use
-`server/ops/reindex_rehearsal.sh` to compare collection counts before and after recovery.
+The platform's indexer and reconciliation loops rebuild the read models. Asset profiles,
+investor ownership flags and audit logs are preserved. To rehearse on a test server, run
+`server/ops/reindex_rehearsal.sh`: it compares collection counts before and after recovery.
 Redemption status comes from chain events; server annotations do not override it.
 
 ### Reorgs
@@ -753,8 +760,11 @@ with its stored transactions.
 An externally consumed nonce produces `nonce_consumed_externally`. Compliance status writes
 opt into retry under the same idempotency key; transactions without that opt-in require
 operator review before the signer can submit again. Exceeding `maxReplacementAttempts`
-(default 10) produces `needs_intervention` and blocks further submissions from that signer
-until resolved. Configure signing-key coordination as described in §7a.
+(default 10) produces `needs_intervention` and blocks further submissions from that signer.
+The block ends when that nonce is used: either the transaction is mined after all, or you send
+any transaction with the same key and nonce and a higher fee from another wallet. The next
+refresh notices it, and the compliance status write is sent again with a new nonce. Configure
+signing-key coordination as described in §7a.
 
 ## 6a. Hot-key provider (KeyProvider)
 

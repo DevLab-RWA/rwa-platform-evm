@@ -232,8 +232,16 @@ func (idx *Indexer) Poll(ctx context.Context) error {
 
 	if existed && cp.LastBlock > 0 && cp.LastBlockHash != "" {
 		if currentBlock < cp.LastBlock {
-			// The checkpoint exceeds this source's head; search for an ancestor from the lower
-			// head
+			// A node that lags on the same chain is no reorg: keep the data and wait
+			behind, err := idx.sourceIsBehind(ctx, currentBlock)
+			if err != nil {
+				return err
+			}
+			if behind {
+				log.Printf("indexer: the node is at block %d, behind the checkpoint %d; waiting for it", currentBlock, cp.LastBlock)
+				return nil
+			}
+			// The chain was replaced; search for an ancestor from the lower head
 			cp, err = idx.rollback(ctx, cp, currentBlock)
 			if err != nil {
 				// A competing replica moved the checkpoint; stop cleanly and recompute rollback on
@@ -266,6 +274,9 @@ func (idx *Indexer) Poll(ctx context.Context) error {
 	// checkpoint height; the forward scan covers newer blocks for the whole watch set.
 	backfillTo := cp.LastBlock
 	if err := idx.scanForward(ctx, cp, existed, currentBlock); err != nil {
+		if errors.Is(err, errCheckpointReplaced) {
+			return idx.rollbackReplaced(ctx, cp)
+		}
 		// Stop after a checkpoint-version conflict; the next Poll reads the winning
 		// replica's progress
 		if errors.Is(err, errCheckpointVersionConflict) {
@@ -281,6 +292,40 @@ func (idx *Indexer) Poll(ctx context.Context) error {
 			return nil
 		}
 		return err
+	}
+	return nil
+}
+
+// sourceIsBehind reports whether the source's lower head is a block this indexer has already
+// seen. Without a retained hash at that height nothing can be concluded, so it returns an
+// error and the next Poll asks again.
+func (idx *Indexer) sourceIsBehind(ctx context.Context, head uint64) (bool, error) {
+	if idx.blockHashes == nil {
+		return false, nil
+	}
+	stored, err := idx.blockHashes.Get(ctx, idx.chainID, head)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, fmt.Errorf("indexer: the node is at block %d, below every stored block hash; wait for it, or reset the checkpoint if the chain was replaced", head)
+	} else if err != nil {
+		return false, fmt.Errorf("indexer: load retained hash at %d: %w", head, err)
+	}
+	header, err := idx.source.HeaderByNumber(ctx, new(big.Int).SetUint64(head))
+	if err != nil {
+		return false, fmt.Errorf("indexer: fetch head header: %w", err)
+	}
+	return header.Hash().Hex() == stored, nil
+}
+
+// rollbackReplaced rolls back after scanAndCommitChunk found the checkpoint block replaced
+func (idx *Indexer) rollbackReplaced(ctx context.Context, cp *models.IndexerCheckpoint) error {
+	newCp, err := idx.rollback(ctx, cp, cp.LastBlock)
+	if errors.Is(err, errCheckpointVersionConflict) {
+		return nil // as in Poll
+	} else if err != nil {
+		return err
+	}
+	if newCp.LastBlock == cp.LastBlock && newCp.LastBlockHash == cp.LastBlockHash {
+		return fmt.Errorf("indexer: %w, but the source still gives the old block %d; its nodes may disagree", errCheckpointReplaced, cp.LastBlock)
 	}
 	return nil
 }
@@ -425,8 +470,12 @@ func (idx *Indexer) addressStrings() []string {
 // clean stop rather than returning it.
 var errCheckpointVersionConflict = errors.New("indexer: checkpoint advanced by a concurrent writer")
 
+// errCheckpointReplaced marks a chunk that does not continue the checkpoint block
+var errCheckpointReplaced = errors.New("the checkpoint block was replaced during the scan")
+
 // scanAndCommitChunk checks boundary headers and log BlockHashes before commitChunk
-// stores the accepted range. Mismatches retry that bounded chunk. currentBlock anchors
+// stores the accepted range. Mismatches retry that bounded chunk. A chunk whose first block
+// does not follow the checkpoint block returns errCheckpointReplaced. currentBlock anchors
 // retention to this poll's head, rather than the possibly lower actual chunk end.
 // Return the committed upper bound+1.
 func (idx *Indexer) scanAndCommitChunk(ctx context.Context, from, wantTo, currentBlock uint64, cp *models.IndexerCheckpoint) (uint64, error) {
@@ -464,6 +513,19 @@ func (idx *Indexer) scanAndCommitChunk(ctx context.Context, from, wantTo, curren
 			validated, headerCache, valid, err = idx.validateLogsAgainstCanonical(ctx, logs, actualTo, afterHeader.Hash())
 			if err != nil {
 				return 0, err
+			}
+		}
+
+		if valid && cp.LastBlockHash != "" && from == cp.LastBlock+1 {
+			// Poll compared the checkpoint hash before the scan; it may have changed since
+			first := afterHeader
+			if from != actualTo {
+				if first, err = idx.source.HeaderByNumber(ctx, new(big.Int).SetUint64(from)); err != nil {
+					return 0, fmt.Errorf("indexer: fetch first header of the chunk at %d: %w", from, err)
+				}
+			}
+			if first.ParentHash.Hex() != cp.LastBlockHash {
+				return 0, errCheckpointReplaced
 			}
 		}
 
@@ -683,6 +745,9 @@ func isRangeTooLargeError(err error) bool {
 		return false
 	}
 	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "rate limit") {
+		return false // too many requests: wait instead of sending more, smaller ones
+	}
 	for _, needle := range []string{
 		"query returned more than",
 		"block range",

@@ -20,6 +20,7 @@ import (
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/indexer"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/ipfs"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/project"
 )
 
 // blockNumberBig converts a block number to the *big.Int HeaderByNumber takes
@@ -196,6 +197,25 @@ func runProfileCheck(o opsCtx) error {
 	}
 	fmt.Fprintf(o.out, "OK: stored profile %s validates with this build, digest %s unchanged\n", stored.ProjectID, stored.Digest)
 	return nil
+}
+
+// runProjectAcceptChanges lists every accepted difference, so the operator can compare it
+// with the changes they made
+func runProjectAcceptChanges(o opsCtx, svc *project.Service) error {
+	return o.audited("project.acceptChanges", "project", nil, func() error {
+		p, changes, err := svc.AcceptChanges(o.ctx, o.repos.AssetProfiles)
+		if err != nil {
+			return err
+		}
+		if p.Status != models.ProjectStatusActive {
+			return fmt.Errorf("project %s stays %s: %s", p.ProjectID, p.Status, p.VerificationNote)
+		}
+		fmt.Fprintf(o.out, "project %s is Active; %d difference(s) from the deployment accepted\n", p.ProjectID, len(changes))
+		for _, c := range changes {
+			fmt.Fprintf(o.out, "  - %s\n", c)
+		}
+		return nil
+	})
 }
 
 // checkedProfile returns the profile bound to the project record, the one record creation

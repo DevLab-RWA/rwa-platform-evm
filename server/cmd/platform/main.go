@@ -601,25 +601,25 @@ func startBackgroundLoops(ctx context.Context, cfg config.Config, addrs models.A
 
 	// Gate dependent work while the indexer requires reconciliation
 	if app.Redemptions != nil && addrs.RedemptionEscrow != "" {
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "redemption reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "redemption reconcile", func(ctx context.Context) error {
 			return app.Redemptions.Reconcile(ctx, repos.ChainEvents, cfg.ChainID, redemptionTimeoutSeconds(ctx, repos))
 		})
 	}
 
 	if app.Income != nil && addrs.IncomeDistributor != "" {
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "income reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "income reconcile", func(ctx context.Context) error {
 			return app.Income.Reconcile(ctx)
 		})
 	}
 
 	if app.Sales != nil && addrs.Vault != "" {
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "sales reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "sales reconcile", func(ctx context.Context) error {
 			return app.Sales.Reconcile(ctx, repos.ChainEvents, cfg.ChainID)
 		})
 	}
 
 	if app.Sales != nil && addrs.Vault != "" {
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "purchase orders reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "purchase orders reconcile", func(ctx context.Context) error {
 			timeout, err := purchaseTimeoutSeconds(ctx, repos)
 			if err != nil {
 				return err // skip this tick: orders rebuilt with an unknown timeout would show it as already passed
@@ -629,27 +629,27 @@ func startBackgroundLoops(ctx context.Context, cfg config.Config, addrs models.A
 	}
 
 	if app.Records != nil && addrs.SupplyController != "" {
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "assets minted-reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "assets minted-reconcile", func(ctx context.Context) error {
 			return app.Records.ReconcileMinted(ctx, repos.ChainEvents, cfg.ChainID, addrs.SupplyController, repos.AssetRecords)
 		})
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "assets burned-reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "assets burned-reconcile", func(ctx context.Context) error {
 			return app.Burns.ReconcileBurned(ctx, repos.ChainEvents, cfg.ChainID, addrs.SupplyController)
 		})
 		// Refresh auditor rotations without restarting
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "assets auditor-reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "assets auditor-reconcile", func(ctx context.Context) error {
 			return app.Records.ReconcileAuditor(ctx, repos.ChainEvents, cfg.ChainID, addrs.SupplyController)
 		})
 	}
 
 	if addrs.Compliance != "" {
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "compliance reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "compliance reconcile", func(ctx context.Context) error {
 			return compliance.Reconcile(ctx, repos.ChainEvents, cfg.ChainID, addrs.Compliance, repos.Investors)
 		})
 	}
 
 	// Project security state follows indexed events and the shared indexer-safety gate
 	if addrs.Token != "" || addrs.Strategy != "" {
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "project security-reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "project security-reconcile", func(ctx context.Context) error {
 			return project.ReconcileSecurity(ctx, repos.Projects, repos.ChainEvents, repos.IndexerCheckpoints, cfg.ChainID)
 		})
 	}
@@ -657,7 +657,7 @@ func startBackgroundLoops(ctx context.Context, cfg config.Config, addrs models.A
 	// Add indexed wallet transactions to the history alongside server submissions
 	if addrs.Token != "" || addrs.Vault != "" || addrs.RedemptionEscrow != "" ||
 		addrs.SupplyController != "" || addrs.Compliance != "" || addrs.Strategy != "" || addrs.IncomeDistributor != "" {
-		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "stack transactions-reconcile", func() error {
+		go runIndexDependentTicker(ctx, repos, cfg, 15*time.Second, "stack transactions-reconcile", func(ctx context.Context) error {
 			return txindex.ReconcileStackTransactions(ctx, repos.Transactions, repos.ChainEvents, repos.IndexerCheckpoints, cfg.ChainID, txindex.SenderFromNode(chainClient, cfg.ChainID))
 		})
 	}
@@ -804,6 +804,11 @@ func evaluateAlerts(ctx context.Context, cfg config.Config, repos *repository.Re
 			findings = append(findings, alerts.EvaluatePendingPurchaseSLA(orders, cfg.PendingPurchaseSLA, now)...)
 		}
 	}
+	if txs, err := repos.Transactions.ListByStatuses(ctx, models.TxNeedsIntervention); err != nil {
+		log.Printf("platform: alert evaluation: listing blocked transactions: %v", err)
+	} else {
+		findings = append(findings, alerts.EvaluateBlockedTransactions(txs, now)...)
+	}
 	if p, err := repos.Projects.Get(ctx); err == nil {
 		findings = append(findings, alerts.EvaluateScheduledAuditorChange(p, now)...)
 	} else if !errors.Is(err, repository.ErrNotFound) {
@@ -814,7 +819,7 @@ func evaluateAlerts(ctx context.Context, cfg config.Config, repos *repository.Re
 		log.Printf("platform: ALERT [%s] %s", a.Kind, a.Message)
 		metrics.AlertsFiredTotal.WithLabelValues(a.Kind).Inc()
 		if app.Audit != nil {
-			_ = app.Audit.Record(ctx, "alerts", "system", "alerts."+a.Kind, cmp.Or(a.RedemptionID, a.OrderID), map[string]any{
+			_ = app.Audit.Record(ctx, "alerts", "system", "alerts."+a.Kind, cmp.Or(a.RedemptionID, a.OrderID, a.TxID), map[string]any{
 				"message":    a.Message,
 				"since":      a.Since,
 				"ageSeconds": a.Age.Seconds(),
@@ -989,7 +994,7 @@ func indexerUnsafe(ctx context.Context, repos *repository.Repositories, chainID 
 
 // runIndexDependentTicker gates work on indexer safety and logs/counts callback
 // failures
-func runIndexDependentTicker(ctx context.Context, repos *repository.Repositories, cfg config.Config, interval time.Duration, name string, fn func() error) {
+func runIndexDependentTicker(ctx context.Context, repos *repository.Repositories, cfg config.Config, interval time.Duration, name string, fn func(ctx context.Context) error) {
 	runTicker(ctx, interval, func() {
 		switch unsafe, err := indexerUnsafe(ctx, repos, cfg.ChainID); {
 		case err != nil:
@@ -997,8 +1002,8 @@ func runIndexDependentTicker(ctx context.Context, repos *repository.Repositories
 		case unsafe:
 			log.Printf("platform: %s: skipped - indexer reconciliation required", name)
 		default:
-			runAsReconcilerLeader(ctx, repos, cfg, name, func() {
-				if err := fn(); err != nil {
+			runAsReconcilerLeader(ctx, repos, cfg, name, func(ctx context.Context) {
+				if err := fn(ctx); err != nil {
 					log.Printf("platform: %s: %v", name, err)
 					metrics.ReadModelReconcileErrorsTotal.WithLabelValues(name).Inc()
 				}
@@ -1013,9 +1018,9 @@ var reconcilerHolderID = uuid.NewString()
 // reconcilerLeaseTTL controls takeover when a leader stops releasing its lease
 const reconcilerLeaseTTL = 60 * time.Second
 
-// runAsReconcilerLeader acquires a name/chain lease before fn; it must finish before
-// expiry because the lease is not renewed
-func runAsReconcilerLeader(ctx context.Context, repos *repository.Repositories, cfg config.Config, name string, fn func()) {
+// runAsReconcilerLeader runs fn under a name/chain lease and renews it meanwhile. fn's
+// context ends when the lease is lost, so two replicas do not write the same read model.
+func runAsReconcilerLeader(ctx context.Context, repos *repository.Repositories, cfg config.Config, name string, fn func(ctx context.Context)) {
 	key := fmt.Sprintf("reconciler:%s:%d", name, cfg.ChainID)
 	token, ok, err := repos.NonceLeases.Acquire(ctx, key, reconcilerHolderID, reconcilerLeaseTTL)
 	if err != nil {
@@ -1033,5 +1038,45 @@ func runAsReconcilerLeader(ctx context.Context, repos *repository.Repositories, 
 			log.Printf("platform: %s: release reconciler leader lease: %v", name, err)
 		}
 	}()
-	fn()
+	fnCtx, stop := context.WithCancel(ctx)
+	renewing := make(chan struct{})
+	go func() {
+		defer close(renewing)
+		if err := keepLease(fnCtx, repos.NonceLeases, key, token); err != nil {
+			log.Printf("platform: %s: stopped, reconciler leader lease lost: %v", name, err)
+			stop()
+		}
+	}()
+	defer func() {
+		stop()
+		<-renewing // a renewal after the release would hold the lease for nobody
+	}()
+	fn(fnCtx)
+}
+
+// keepLease renews a lease until ctx ends. It returns an error once the lease is taken over
+// or may have expired.
+func keepLease(ctx context.Context, leases repository.NonceLeaseRepository, key string, token uint64) error {
+	ticker := time.NewTicker(reconcilerLeaseTTL / 4)
+	defer ticker.Stop()
+	renewed := time.Now()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+		started := time.Now()
+		ok, err := leases.Renew(ctx, key, reconcilerHolderID, token, reconcilerLeaseTTL)
+		switch {
+		case ctx.Err() != nil:
+			return nil
+		case err == nil && ok:
+			renewed = started
+		case err == nil:
+			return errors.New("another replica took it over")
+		case time.Since(renewed) >= reconcilerLeaseTTL/2:
+			return err
+		}
+	}
 }

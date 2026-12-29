@@ -11,11 +11,13 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/ethereum/go-ethereum"
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/types"
 
@@ -118,7 +120,8 @@ var SupportedFactoryVersions = map[string]bool{
 // configuration.
 //
 // With no stored profile, skip adoption. If no authorized match survives, demote an
-// Active or Verifying project to Undeployed.
+// Active or Verifying project to Undeployed, unless its event is only missing from the
+// index: after a rewind the chain still has the deployment.
 func (s *Service) ReconcileDeployment(ctx context.Context, chainEvents repository.ChainEventRepository, profiles repository.AssetProfileRepository) error {
 	current, err := s.repo.Get(ctx)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
@@ -172,18 +175,64 @@ func (s *Service) ReconcileDeployment(ctx context.Context, chainEvents repositor
 	if match == nil {
 		// No authorized backing event survives
 		if current != nil && (current.Status == models.ProjectStatusActive || current.Status == models.ProjectStatusVerifying) {
+			indexed := slices.ContainsFunc(matches, func(e *models.ChainEvent) bool { return strings.EqualFold(e.TxHash, current.DeployTxHash) })
+			sameProfile := current.ProjectID == profile.ProjectID && strings.EqualFold(current.ProfileDigest, profile.Digest)
+			if !indexed && sameProfile {
+				if deployed, err := s.stillDeployed(ctx, current); err != nil || deployed {
+					return err
+				}
+			}
 			return s.demoteOrphaned(ctx, current)
 		}
 		return nil
 	}
 
-	// idempotent no-op: already Active and adopted from this exact deploy tx
+	// idempotent no-op: already Active and adopted from this exact deploy tx, which a reorg
+	// has not moved to other addresses
 	if current != nil && current.Status == models.ProjectStatusActive && strings.EqualFold(current.DeployTxHash, match.TxHash) {
-		return nil
+		if token, _ := match.Data["token"].(string); token == "" || strings.EqualFold(token, current.Addresses.Token) {
+			return nil
+		}
 	}
 
 	_, err = s.VerifyDeployment(ctx, common.HexToHash(match.TxHash), profile)
 	return err
+}
+
+// stillDeployed reports whether the chain still has p's deployment at the same addresses
+func (s *Service) stillDeployed(ctx context.Context, p *models.Project) (bool, error) {
+	receipt, err := s.client.TransactionReceipt(ctx, common.HexToHash(p.DeployTxHash))
+	if errors.Is(err, ethereum.NotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, fmt.Errorf("project: fetch deploy receipt: %w", err)
+	}
+	if receipt.Status != types.ReceiptStatusSuccessful {
+		return false, nil
+	}
+	deployed, err := s.deployedEvent(receipt)
+	if err != nil || deployed == nil {
+		return false, err
+	}
+	return deployed.Token == common.HexToAddress(p.Addresses.Token), nil
+}
+
+// deployedEvent returns the configured factory's ProjectDeployed event in receipt, or nil
+func (s *Service) deployedEvent(receipt *types.Receipt) (*bindings.ProjectDeployedEvent, error) {
+	for _, lg := range receipt.Logs {
+		if lg.Address != s.factoryAddr {
+			continue // the log must be emitted by the configured factory
+		}
+		if len(lg.Topics) == 0 || !s.factory.IsProjectDeployed(lg.Topics[0]) {
+			continue
+		}
+		ev, err := s.factory.UnpackProjectDeployed(lg.Data, lg.Topics)
+		if err != nil {
+			return nil, fmt.Errorf("project: decode ProjectDeployed: %w", err)
+		}
+		return &ev, nil
+	}
+	return nil, nil
 }
 
 // latestAuthorizedDeploy scans profile-matching events in reverse (block, logIndex)
@@ -279,9 +328,33 @@ func (s *Service) demoteOrphaned(ctx context.Context, p *models.Project) (err er
 // Failed checks persist Failed with a reason. RPC, decoding or storage failures may
 // return Go errors; malformed deploy calldata instead records a failed check.
 func (s *Service) VerifyDeployment(ctx context.Context, txHash common.Hash, profile *models.AssetProfile) (*models.Project, error) {
+	p, _, err := s.verifyDeployment(ctx, txHash, profile, false)
+	return p, err
+}
+
+// AcceptChanges verifies the Failed project's deployment again, taking the values its role
+// holders can change (see readChangeable) from the chain instead of the deploy calldata. It
+// returns those that differ. An operator runs it after checking them, for example when a
+// long-running project is adopted into an empty database.
+func (s *Service) AcceptChanges(ctx context.Context, profiles repository.AssetProfileRepository) (*models.Project, []string, error) {
+	current, err := s.repo.Get(ctx)
+	if err != nil {
+		return nil, nil, fmt.Errorf("project: load the project: %w", err)
+	}
+	if current.Status != models.ProjectStatusFailed || current.DeployTxHash == "" {
+		return nil, nil, fmt.Errorf("project: status is %s; only a Failed deployment can be verified again", current.Status)
+	}
+	profile, err := profiles.Get(ctx, current.ProjectID)
+	if err != nil {
+		return nil, nil, fmt.Errorf("project: load asset profile %s: %w", current.ProjectID, err)
+	}
+	return s.verifyDeployment(ctx, common.HexToHash(current.DeployTxHash), profile, true)
+}
+
+func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, profile *models.AssetProfile, acceptChanges bool) (_ *models.Project, changes []string, _ error) {
 	receipt, err := s.client.TransactionReceipt(ctx, txHash)
 	if err != nil {
-		return nil, fmt.Errorf("project: fetch deploy receipt: %w", err)
+		return nil, nil, fmt.Errorf("project: fetch deploy receipt: %w", err)
 	}
 
 	now := time.Now().UTC()
@@ -301,70 +374,59 @@ func (s *Service) VerifyDeployment(ctx context.Context, txHash common.Hash, prof
 	}
 
 	if receipt.Status != types.ReceiptStatusSuccessful {
-		return s.markVerificationFailed(ctx, p, "deploy transaction reverted")
+		return s.failVerification(ctx, p, "deploy transaction reverted")
 	}
 
-	var deployed *bindings.ProjectDeployedEvent
-	for _, lg := range receipt.Logs {
-		if lg.Address != s.factoryAddr {
-			continue // the log must be emitted by the configured factory
-		}
-		if len(lg.Topics) == 0 || !s.factory.IsProjectDeployed(lg.Topics[0]) {
-			continue
-		}
-		ev, err := s.factory.UnpackProjectDeployed(lg.Data, lg.Topics)
-		if err != nil {
-			return nil, fmt.Errorf("project: decode ProjectDeployed: %w", err)
-		}
-		deployed = &ev
-		break
+	deployed, err := s.deployedEvent(receipt)
+	if err != nil {
+		return nil, nil, err
 	}
 	if deployed == nil {
-		return s.markVerificationFailed(ctx, p, "deploy transaction receipt has no ProjectDeployed log emitted by the configured factory")
+		return s.failVerification(ctx, p, "deploy transaction receipt has no ProjectDeployed log emitted by the configured factory")
 	}
 
 	wantProjectID, err := projectIDToBytes32(profile.ProjectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	wantProfileDigest, err := hexToBytes32(profile.Digest)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if deployed.ProjectID != common.Hash(wantProjectID) || deployed.ProfileDigest != common.Hash(wantProfileDigest) {
-		return s.markVerificationFailed(ctx, p, "ProjectDeployed event projectId/profileDigest does not match the stored asset profile")
+		return s.failVerification(ctx, p, "ProjectDeployed event projectId/profileDigest does not match the stored asset profile")
 	}
 	if !SupportedFactoryVersions[deployed.Version] {
-		return s.markVerificationFailed(ctx, p, fmt.Sprintf("factory reported unsupported version %q", deployed.Version))
+		return s.failVerification(ctx, p, fmt.Sprintf("factory reported unsupported version %q", deployed.Version))
 	}
 
 	// Recover configuration from signed calldata; ProjectDeployed omits roles, treasury,
 	// auditor and prices
 	tx, _, err := s.client.TransactionByHash(ctx, txHash)
 	if err != nil {
-		return nil, fmt.Errorf("project: fetch deploy transaction: %w", err)
+		return nil, nil, fmt.Errorf("project: fetch deploy transaction: %w", err)
 	}
 	cfg, err := s.factory.UnpackDeployInput(tx.Data())
 	if err != nil {
-		return s.markVerificationFailed(ctx, p, "deploy transaction calldata could not be decoded to an RWAFactory.deploy(ProjectConfig): "+err.Error())
+		return s.failVerification(ctx, p, "deploy transaction calldata could not be decoded to an RWAFactory.deploy(ProjectConfig): "+err.Error())
 	}
 	if cfg.Version != deployed.Version || bindings.ProjectDeployedLayout(cfg.Version) != deployed.Layout {
-		return s.markVerificationFailed(ctx, p, fmt.Sprintf("deploy calldata is %s, the ProjectDeployed event uses the %s layout and reports version %q", cfg.Version, deployed.Layout, deployed.Version))
+		return s.failVerification(ctx, p, fmt.Sprintf("deploy calldata is %s, the ProjectDeployed event uses the %s layout and reports version %q", cfg.Version, deployed.Layout, deployed.Version))
 	}
 	// Check the signed profile identity and decimals against the stored profile
 	if cfg.ProjectID != common.Hash(wantProjectID) {
-		return s.markVerificationFailed(ctx, p, "deploy calldata projectId disagrees with the stored asset profile")
+		return s.failVerification(ctx, p, "deploy calldata projectId disagrees with the stored asset profile")
 	}
 	if cfg.ProfileDigest != common.Hash(wantProfileDigest) {
-		return s.markVerificationFailed(ctx, p, "deploy calldata profileDigest disagrees with the stored asset profile")
+		return s.failVerification(ctx, p, "deploy calldata profileDigest disagrees with the stored asset profile")
 	}
 	if cfg.Decimals != profile.TokenDecimals {
-		return s.markVerificationFailed(ctx, p, fmt.Sprintf("deploy calldata decimals %d disagrees with the stored asset profile's %d", cfg.Decimals, profile.TokenDecimals))
+		return s.failVerification(ctx, p, fmt.Sprintf("deploy calldata decimals %d disagrees with the stored asset profile's %d", cfg.Decimals, profile.TokenDecimals))
 	}
 	// Recheck authorization for direct callers: an attacker's own calldata cannot serve as
 	// a trusted allowlist
 	if reason := s.adminBindingError(tx, cfg.ProjectConfig); reason != "" {
-		return s.markVerificationFailed(ctx, p, reason)
+		return s.failVerification(ctx, p, reason)
 	}
 	applyConfig(p, cfg)
 
@@ -385,17 +447,17 @@ func (s *Service) VerifyDeployment(ctx context.Context, txHash common.Hash, prof
 	// Cross-check the event's version against live factory.version()
 	liveVersion, err := viewString(ctx, s.client, s.factory.ABI, s.factoryAddr, "version")
 	if err != nil {
-		return nil, fmt.Errorf("project: read factory.version(): %w", err)
+		return nil, nil, fmt.Errorf("project: read factory.version(): %w", err)
 	}
 	if liveVersion != deployed.Version {
-		return s.markVerificationFailed(ctx, p, fmt.Sprintf("factory.version() = %q disagrees with the ProjectDeployed event's %q", liveVersion, deployed.Version))
+		return s.failVerification(ctx, p, fmt.Sprintf("factory.version() = %q disagrees with the ProjectDeployed event's %q", liveVersion, deployed.Version))
 	}
 
 	var reasons []string
 
 	bytecodeOK, err := verifyBytecode(ctx, s.client, p.Addresses)
 	if err != nil {
-		return nil, fmt.Errorf("project: verify bytecode: %w", err)
+		return nil, nil, fmt.Errorf("project: verify bytecode: %w", err)
 	}
 	p.BytecodeVerified = bytecodeOK
 	if !bytecodeOK {
@@ -404,19 +466,25 @@ func (s *Service) VerifyDeployment(ctx context.Context, txHash common.Hash, prof
 
 	roles, missingRoles, unexpectedRoles, err := verifyRoles(ctx, s.client, p)
 	if err != nil {
-		return nil, fmt.Errorf("project: verify roles: %w", err)
+		return nil, nil, fmt.Errorf("project: verify roles: %w", err)
 	}
 	p.Roles = roles
+	var roleChanges []string
 	if len(missingRoles) > 0 {
-		reasons = append(reasons, fmt.Sprintf("missing required roles: %v", missingRoles))
+		roleChanges = append(roleChanges, fmt.Sprintf("missing required roles: %v", missingRoles))
 	}
 	if len(unexpectedRoles) > 0 {
-		reasons = append(reasons, fmt.Sprintf("unexpected role holders: %v", unexpectedRoles))
+		roleChanges = append(roleChanges, fmt.Sprintf("unexpected role holders: %v", unexpectedRoles))
+	}
+	if acceptChanges {
+		changes = append(changes, roleChanges...)
+	} else {
+		reasons = append(reasons, roleChanges...)
 	}
 
 	factoryRoles, err := verifyNoFactoryRoles(ctx, s.client, s.factoryAddr, p)
 	if err != nil {
-		return nil, fmt.Errorf("project: verify factory role absence: %w", err)
+		return nil, nil, fmt.Errorf("project: verify factory role absence: %w", err)
 	}
 	if len(factoryRoles) > 0 {
 		reasons = append(reasons, "factory retains roles on deployed contracts: "+strings.Join(factoryRoles, ", "))
@@ -424,22 +492,30 @@ func (s *Service) VerifyDeployment(ctx context.Context, txHash common.Hash, prof
 
 	allowlisted, err := verifySystemAllowlist(ctx, s.client, p.Addresses)
 	if err != nil {
-		return nil, fmt.Errorf("project: verify system allowlist: %w", err)
+		return nil, nil, fmt.Errorf("project: verify system allowlist: %w", err)
 	}
 	if !allowlisted {
 		reasons = append(reasons, "Vault and/or RedemptionEscrow is not Allowed in the compliance registry")
 	}
 
-	configOK, configReason, err := verifyImmutableConfig(ctx, s.client, p, common.HexToAddress(p.Addresses.Strategy))
+	expected, vaultStrategy := p, common.HexToAddress(p.Addresses.Strategy)
+	if acceptChanges {
+		var changed []string
+		if expected, vaultStrategy, changed, err = readChangeable(ctx, s.client, p); err != nil {
+			return nil, nil, fmt.Errorf("project: read changeable values: %w", err)
+		}
+		changes = append(changes, changed...)
+	}
+	configOK, configReason, err := verifyImmutableConfig(ctx, s.client, expected, vaultStrategy)
 	if err != nil {
-		return nil, fmt.Errorf("project: verify immutable config: %w", err)
+		return nil, nil, fmt.Errorf("project: verify immutable config: %w", err)
 	}
 	if !configOK {
 		reasons = append(reasons, configReason)
 	}
 
 	if len(reasons) > 0 {
-		return s.markVerificationFailed(ctx, p, strings.Join(reasons, "; "))
+		return s.failVerification(ctx, p, strings.Join(reasons, "; "))
 	}
 
 	// Read quote-token ERC-20 decimals best effort; failure does not reject the deployment
@@ -455,9 +531,9 @@ func (s *Service) VerifyDeployment(ctx context.Context, txHash common.Hash, prof
 	p.VerificationNote = ""
 	p.UpdatedAt = time.Now().UTC()
 	if err := s.repo.Upsert(ctx, p); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return p, nil
+	return p, changes, nil
 }
 
 // applyConfig copies signed roles, treasury, auditor, quote token, prices, timeout and
@@ -510,6 +586,12 @@ func applyConfig(p *models.Project, cfg bindings.DeployCall) {
 	if cfg.RedemptionPricePerWholeToken != nil {
 		p.RedemptionPricePerWholeToken = cfg.RedemptionPricePerWholeToken.String()
 	}
+}
+
+// failVerification is markVerificationFailed with verifyDeployment's results
+func (s *Service) failVerification(ctx context.Context, p *models.Project, reason string) (*models.Project, []string, error) {
+	p, err := s.markVerificationFailed(ctx, p, reason)
+	return p, nil, err
 }
 
 // markVerificationFailed persists p as Failed with reason, returning (p, nil) if the

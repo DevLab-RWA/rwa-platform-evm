@@ -11,9 +11,10 @@ import (
 
 // Alert is one finding from an evaluator
 type Alert struct {
-	Kind         string // "pending_redemption_sla", "funded_claim_failure", "pending_purchase_sla" or "auditor_change_scheduled"
+	Kind         string // "pending_redemption_sla", "funded_claim_failure", "pending_purchase_sla", "auditor_change_scheduled" or "transaction_blocked"
 	RedemptionID string // set for redemption findings
 	OrderID      string // set for purchase-order findings
+	TxID         string // set for transaction findings
 	Message      string
 	Since        time.Time // when the condition being alerted on started
 	Age          time.Duration
@@ -116,6 +117,26 @@ func EvaluatePendingPurchaseSLA(orders []*models.PurchaseOrder, threshold time.D
 			Since:   createdAt,
 			Age:     age,
 			Message: fmt.Sprintf("purchase order %s has been Pending for %s (SLA %s); check the price feed and the keeper", o.ID, age.Round(time.Second), threshold),
+		})
+	}
+	return out
+}
+
+// EvaluateBlockedTransactions reports transactions that ran out of fee bumps. Each blocks
+// every later transaction of its signing key, compliance decisions included.
+func EvaluateBlockedTransactions(txs []*models.Transaction, now time.Time) []Alert {
+	var out []Alert
+	for _, tx := range txs {
+		if tx.Status != models.TxNeedsIntervention {
+			continue
+		}
+		out = append(out, Alert{
+			Kind:  "transaction_blocked",
+			TxID:  tx.ID,
+			Since: tx.UpdatedAt,
+			Age:   max(now.Sub(tx.UpdatedAt), 0),
+			Message: fmt.Sprintf("transaction %s (%s, nonce %d) of %s was not mined after all its fee bumps and blocks that key",
+				tx.ID, tx.Kind, tx.Nonce, tx.From),
 		})
 	}
 	return out

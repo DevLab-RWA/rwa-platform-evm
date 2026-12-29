@@ -89,8 +89,8 @@ func TestTxManagerRefreshStatusesResolvesBroadcastUnknownBySameBytes(t *testing.
 		t.Fatal(err)
 	}
 
-	// the transport recovers and RefreshStatuses rebroadcasts the same bytes; no
-	// receipt exists yet, so the record stays TxBroadcastUnknown
+	// the transport recovers and RefreshStatuses rebroadcasts the same bytes; the node
+	// accepts them, so the record becomes Pending and its fee can be raised
 	client.SendTransactionErr = nil
 	if err := mgr.RefreshStatuses(context.Background(), 3); err != nil {
 		t.Fatal(err)
@@ -108,8 +108,8 @@ func TestTxManagerRefreshStatusesResolvesBroadcastUnknownBySameBytes(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterRebroadcast.Status != models.TxBroadcastUnknown {
-		t.Fatalf("Status = %s, want still %s until a receipt is observed", afterRebroadcast.Status, models.TxBroadcastUnknown)
+	if afterRebroadcast.Status != models.TxPending {
+		t.Fatalf("Status = %s, want %s once the node holds the transaction", afterRebroadcast.Status, models.TxPending)
 	}
 
 	// a receipt now appears and RefreshStatuses resolves the record normally
@@ -1242,5 +1242,184 @@ func TestTxManagerReplaceRejectsConcurrentlyModifiedOriginal(t *testing.T) {
 	}
 	if stillPending.Status != models.TxPending {
 		t.Fatalf("original Status = %s, want still Pending", stillPending.Status)
+	}
+}
+
+// A node that already holds the bytes answers a send with "already known": the
+// transaction is in its mempool, not rejected
+func TestTxManagerTreatsAlreadyKnownAsAccepted(t *testing.T) {
+	ctx := context.Background()
+	to := common.HexToAddress("0x0000000000000000000000000000000000dEaD")
+	for _, tc := range []struct {
+		message string
+		known   bool
+	}{
+		{"already known", true},
+		{"AlreadyKnown", true},
+		{"known transaction: 0xabc", true},
+		{"unknown transaction type", false},
+		{"nonce too low", false},
+	} {
+		t.Run(tc.message, func(t *testing.T) {
+			priv, _ := crypto.GenerateKey()
+			client := NewFakeClient()
+			client.SendTransactionErr = errors.New(tc.message)
+			txRepo := memory.NewTransactionRepository()
+			mgr := NewTxManager(client, txRepo, big.NewInt(31337), FeeModeLegacy)
+
+			_, err := mgr.Submit(ctx, SubmitRequest{IdempotencyKey: "k", PrivateKey: priv, To: to})
+			if (err == nil) != tc.known {
+				t.Fatalf("Submit error = %v, want accepted %v", err, tc.known)
+			}
+			tx, err := txRepo.GetByIdempotencyKey(ctx, "k")
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := models.TxFailed
+			if tc.known {
+				want = models.TxPending
+			}
+			if tx.Status != want {
+				t.Errorf("status = %s, want %s", tx.Status, want)
+			}
+
+			tx.Status = models.TxBroadcastUnknown
+			if err := txRepo.Update(ctx, tx); err != nil {
+				t.Fatal(err)
+			}
+			if err := mgr.RefreshStatuses(ctx, 3); err != nil {
+				t.Fatal(err)
+			}
+			want = models.TxBroadcastUnknown
+			if tc.known {
+				want = models.TxPending
+			}
+			if tx, _ = txRepo.Get(ctx, tx.ID); tx.Status != want {
+				t.Errorf("status after a rebroadcast = %s, want %s", tx.Status, want)
+			}
+		})
+	}
+}
+
+// The original can be mined after its fee was raised, even twice: it then reports the
+// result and the replacements end as failed
+func TestTxManagerNoticesReplacedOriginalMined(t *testing.T) {
+	ctx := context.Background()
+	priv, _ := crypto.GenerateKey()
+	from := crypto.PubkeyToAddress(priv.PublicKey)
+	client := NewFakeClient()
+	txRepo := memory.NewTransactionRepository()
+	mgr := NewTxManager(client, txRepo, big.NewInt(31337), FeeModeLegacy)
+	to := common.HexToAddress("0x0000000000000000000000000000000000dEaD")
+
+	original, err := mgr.Submit(ctx, SubmitRequest{IdempotencyKey: "k", PrivateKey: priv, To: to, AllowReorgRetry: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := mgr.Replace(ctx, original.ID, NewStaticKeySigner(priv), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := mgr.Replace(ctx, first.ID, NewStaticKeySigner(priv), 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client.SetReceipt(common.HexToHash(original.TxHash), &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(90)})
+	client.SetMinedNonce(from, original.Nonce+1)
+	for i := 0; i < 3; i++ {
+		if err := mgr.RefreshStatuses(ctx, 1); err != nil {
+			t.Fatal(err)
+		}
+		for id, want := range map[string]models.TxStatus{original.ID: models.TxConfirmed, first.ID: models.TxFailed, second.ID: models.TxFailed} {
+			tx, err := txRepo.Get(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tx.Status != want || tx.ReplacedBy != "" {
+				t.Errorf("pass %d: transaction with nonce %d and hash %s: status %s, replaced by %q, want %s", i, tx.Nonce, tx.TxHash, tx.Status, tx.ReplacedBy, want)
+			}
+		}
+	}
+}
+
+// A transaction that ran out of fee bumps stops blocking its signer once another
+// transaction takes the nonce
+func TestTxManagerNeedsInterventionEndsWhenNonceIsUsed(t *testing.T) {
+	ctx := context.Background()
+	priv, _ := crypto.GenerateKey()
+	from := crypto.PubkeyToAddress(priv.PublicKey)
+	client := NewFakeClient()
+	txRepo := memory.NewTransactionRepository()
+	mgr := NewTxManager(client, txRepo, big.NewInt(31337), FeeModeLegacy)
+	to := common.HexToAddress("0x0000000000000000000000000000000000dEaD")
+
+	tx, err := mgr.Submit(ctx, SubmitRequest{IdempotencyKey: "k", PrivateKey: priv, To: to, AllowReorgRetry: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx.Status = models.TxNeedsIntervention
+	if err := txRepo.Update(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	next := SubmitRequest{IdempotencyKey: "next", PrivateKey: priv, To: to, AllowReorgRetry: true}
+	if err := mgr.RefreshStatuses(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Submit(ctx, next); !errors.Is(err, ErrNeedsIntervention) {
+		t.Fatalf("Submit error = %v, want ErrNeedsIntervention while the nonce is unused", err)
+	}
+
+	client.SetNonce(from, tx.Nonce+1)
+	client.SetMinedNonce(from, tx.Nonce+1)
+	if err := mgr.RefreshStatuses(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := txRepo.Get(ctx, tx.ID); got.Status != models.TxNonceConsumedExternally {
+		t.Errorf("status = %s, want %s", got.Status, models.TxNonceConsumedExternally)
+	}
+	if _, err := mgr.Submit(ctx, next); err != nil {
+		t.Errorf("Submit after the nonce was used: %v", err)
+	}
+}
+
+// Records built from events for the history must not stop the signer
+func TestTxManagerSubmitIgnoresEventDerivedRecords(t *testing.T) {
+	ctx := context.Background()
+	priv, _ := crypto.GenerateKey()
+	client := NewFakeClient()
+	txRepo := memory.NewTransactionRepository()
+	mgr := NewTxManager(client, txRepo, big.NewInt(31337), FeeModeLegacy)
+	if err := txRepo.Create(ctx, &models.Transaction{
+		ID: models.EventDerivedTxIDPrefix + "0x01", ChainID: 31337, TxHash: "0x01",
+		From: crypto.PubkeyToAddress(priv.PublicKey).Hex(), Status: models.TxReorged,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mgr.Submit(ctx, SubmitRequest{PrivateKey: priv, To: common.HexToAddress("0xdEaD")}); err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+}
+
+// One damaged record must not stop the refresh of the others
+func TestTxManagerRefreshStatusesContinuesAfterError(t *testing.T) {
+	ctx := context.Background()
+	priv, _ := crypto.GenerateKey()
+	client := NewFakeClient()
+	txRepo := memory.NewTransactionRepository()
+	mgr := NewTxManager(client, txRepo, big.NewInt(31337), FeeModeLegacy)
+	if err := txRepo.Create(ctx, &models.Transaction{ID: "damaged", ChainID: 31337, TxHash: "0x01", From: "0x01", SignedRawTx: "0x00", Status: models.TxBroadcastUnknown}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := mgr.Submit(ctx, SubmitRequest{PrivateKey: priv, To: common.HexToAddress("0xdEaD")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.SetReceipt(common.HexToHash(tx.TxHash), &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(90)})
+	if err := mgr.RefreshStatuses(ctx, 1); err == nil || !strings.Contains(err.Error(), "damaged") {
+		t.Errorf("RefreshStatuses error = %v, want one that names the damaged record", err)
+	}
+	if got, _ := txRepo.Get(ctx, tx.ID); got.Status != models.TxConfirmed {
+		t.Errorf("status = %s, want %s despite the damaged record", got.Status, models.TxConfirmed)
 	}
 }

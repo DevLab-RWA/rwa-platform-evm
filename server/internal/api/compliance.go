@@ -381,7 +381,16 @@ func (app *App) kycWebhook(c *gin.Context) {
 	app.recordAudit(c.Request.Context(), "compliance", "kyc-webhook", "compliance.webhookAccepted", wp.Address, map[string]any{"status": wp.Status, "provider": wp.Provider})
 	// Alert after deduplicated acceptance only when the projected wallet is still Allowed
 	if dec.MonitoringHit != "" {
-		if inv, err := app.Repos.Investors.Get(c.Request.Context(), address); err == nil && investorAllowed(inv, time.Now()) {
+		inv, err := app.Repos.Investors.Get(c.Request.Context(), address)
+		allowed := err == nil && investorAllowed(inv, time.Now())
+		if !allowed {
+			// An approval on its way to the chain counts too
+			if allowed, err = app.Webhooks.ApprovalInFlight(c.Request.Context(), address); err != nil {
+				log.Printf("api: cannot tell whether an approval is in flight (wallet=%s): %v", address, err)
+				allowed = true
+			}
+		}
+		if allowed {
 			detail := dec.MonitoringHit
 			if app.MonitoringBlock {
 				if berr := app.recordMonitoringBlock(c.Request.Context(), body, wp); berr != nil {

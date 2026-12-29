@@ -150,3 +150,14 @@ func TestEvaluateScheduledAuditorChange(t *testing.T) {
 		t.Errorf("matured change: got %d alerts, want 1", len(got))
 	}
 }
+
+func TestEvaluateBlockedTransactions(t *testing.T) {
+	now := time.Now().UTC()
+	got := EvaluateBlockedTransactions([]*models.Transaction{
+		{ID: "stuck", Status: models.TxNeedsIntervention, UpdatedAt: now.Add(-time.Hour)},
+		{ID: "pending", Status: models.TxPending, UpdatedAt: now.Add(-time.Hour)},
+	}, now)
+	if len(got) != 1 || got[0].TxID != "stuck" || got[0].Kind != "transaction_blocked" || got[0].Age != time.Hour {
+		t.Errorf("alerts = %+v, want one for the stuck transaction", got)
+	}
+}

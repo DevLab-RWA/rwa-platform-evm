@@ -15,6 +15,8 @@ import (
 type FakeSource struct {
 	mu      sync.Mutex
 	headers map[uint64]*types.Header
+	// chained caches headers with ParentHash set
+	chained map[uint64]*types.Header
 	logs    []types.Log
 	head    uint64
 
@@ -43,17 +45,44 @@ var ErrTransient = errors.New("simulated transient RPC failure")
 // NewFakeSource returns an empty FakeSource. Build chain state with SetHeader,
 // AddLog and SetHead.
 func NewFakeSource() *FakeSource {
-	return &FakeSource{headers: map[uint64]*types.Header{}}
+	return &FakeSource{headers: map[uint64]*types.Header{}, chained: map[uint64]*types.Header{}}
 }
 
 // SetHeader sets the header at number, replacing any existing one to simulate a
-// reorg. seed varies the header's hash deterministically.
+// reorg. seed varies the header's hash deterministically. As on a real chain, the hashes
+// of all later blocks change too.
 func (f *FakeSource) SetHeader(number uint64, seed byte) *types.Header {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	h := &types.Header{Number: new(big.Int).SetUint64(number), Extra: []byte{seed}}
 	f.headers[number] = h
-	return h
+	for n := range f.chained {
+		if n >= number {
+			delete(f.chained, n)
+		}
+	}
+	return f.header(number)
+}
+
+// header returns the header at number with its ParentHash, or nil; f.mu must be held
+func (f *FakeSource) header(number uint64) *types.Header {
+	if f.headers[number] == nil {
+		return nil
+	}
+	first := number
+	for first > 0 && f.headers[first-1] != nil && f.chained[first] == nil {
+		first--
+	}
+	for n := first; n <= number; n++ {
+		if f.chained[n] == nil {
+			h := types.CopyHeader(f.headers[n])
+			if n > 0 && f.chained[n-1] != nil {
+				h.ParentHash = f.chained[n-1].Hash()
+			}
+			f.chained[n] = h
+		}
+	}
+	return f.chained[number]
 }
 
 // SetHead sets the current chain head block number.
@@ -103,8 +132,8 @@ func (f *FakeSource) BlockNumber(ctx context.Context) (uint64, error) {
 func (f *FakeSource) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	h, ok := f.headers[number.Uint64()]
-	if !ok {
+	h := f.header(number.Uint64())
+	if h == nil {
 		return nil, errors.New("indexer: fake source has no header at that height")
 	}
 	return h, nil
@@ -155,7 +184,7 @@ func (f *FakeSource) FilterLogs(ctx context.Context, q ethereum.FilterQuery) ([]
 		// BlockHashes for validation tests; see
 		// TestIndexerRejectsForkThatChangesBetweenFilterLogsAndHeaderByNumber.
 		stamped := l
-		if h, ok := f.headers[l.BlockNumber]; ok {
+		if h := f.header(l.BlockNumber); h != nil {
 			stamped.BlockHash = h.Hash()
 		}
 		out = append(out, stamped)

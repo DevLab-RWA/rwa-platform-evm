@@ -172,6 +172,22 @@ func ReconcileStackTransactions(ctx context.Context, txs repository.TransactionR
 		byTx[e.TxHash] = append(byTx[e.TxHash], e)
 	}
 
+	// Loaded after the events: the transaction manager stores a record before broadcast, so
+	// this list holds the record of every event above
+	all, err := txs.List(ctx)
+	if err != nil {
+		return fmt.Errorf("txindex: list transactions: %w", err)
+	}
+	stored := make(map[string]*models.Transaction, len(all))
+	for _, t := range all {
+		if t.ChainID != chainID || t.TxHash == "" {
+			continue
+		}
+		if known := stored[t.TxHash]; known == nil || models.IsEventDerived(known) {
+			stored[t.TxHash] = t
+		}
+	}
+
 	now := time.Now().UTC()
 	liveHashes := map[string]bool{}
 
@@ -188,10 +204,7 @@ func ReconcileStackTransactions(ctx context.Context, txs repository.TransactionR
 		}
 		liveHashes[txHash] = true
 
-		existing, err := txs.GetByTxHash(ctx, chainID, txHash)
-		if err != nil && err != repository.ErrNotFound {
-			return fmt.Errorf("txindex: get tx by hash %s: %w", txHash, err)
-		}
+		existing := stored[txHash]
 		if existing != nil && !models.IsEventDerived(existing) {
 			continue // a transaction-manager record already lists this tx
 		}
@@ -208,17 +221,15 @@ func ReconcileStackTransactions(ctx context.Context, txs repository.TransactionR
 			if err := txs.Create(ctx, rec); err != nil {
 				return fmt.Errorf("txindex: create event-derived tx %s: %w", txHash, err)
 			}
-		} else if err := txs.Update(ctx, rec); err != nil {
-			return fmt.Errorf("txindex: update event-derived tx %s: %w", txHash, err)
+		} else if changed(existing, rec) {
+			if err := txs.Update(ctx, rec); err != nil {
+				return fmt.Errorf("txindex: update event-derived tx %s: %w", txHash, err)
+			}
 		}
 	}
 
 	// Mark derived records TxReorged when Removed flags or rollback leave no live eligible
 	// events; returning events are reconfirmed by the upsert loop
-	all, err := txs.List(ctx)
-	if err != nil {
-		return fmt.Errorf("txindex: list transactions: %w", err)
-	}
 	for _, t := range all {
 		if !models.IsEventDerived(t) || liveHashes[t.TxHash] || t.Status == models.TxReorged {
 			continue
@@ -230,6 +241,12 @@ func ReconcileStackTransactions(ctx context.Context, txs repository.TransactionR
 		}
 	}
 	return nil
+}
+
+// changed reports whether rec differs from the stored record in more than UpdatedAt
+func changed(stored, rec *models.Transaction) bool {
+	return stored.ID != rec.ID || stored.Kind != rec.Kind || stored.From != rec.From || stored.To != rec.To ||
+		stored.Value != rec.Value || stored.Status != rec.Status || stored.BlockNumber != rec.BlockNumber || stored.BlockHash != rec.BlockHash
 }
 
 // pickPrimary selects live's highest-priority eligible event, breaking ties by earliest

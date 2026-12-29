@@ -242,7 +242,7 @@ func TestRunIndexDependentTickerSkipsWhileUnsafe(t *testing.T) {
 		stopped := make(chan struct{})
 		go func() {
 			defer close(stopped)
-			runIndexDependentTicker(ctx, repos, config.Config{ChainID: chainID}, interval, "test", func() error {
+			runIndexDependentTicker(ctx, repos, config.Config{ChainID: chainID}, interval, "test", func(context.Context) error {
 				calls.Add(1)
 				return nil
 			})
@@ -292,7 +292,7 @@ func TestRunAsReconcilerLeaderSerializesConcurrentReplicas(t *testing.T) {
 	}
 
 	var calls int
-	runAsReconcilerLeader(ctx, repos, cfg, "test/leader", func() { calls++ })
+	runAsReconcilerLeader(ctx, repos, cfg, "test/leader", func(context.Context) { calls++ })
 	if calls != 0 {
 		t.Fatalf("expected fn NOT to run while another replica holds the lease, got %d calls", calls)
 	}
@@ -301,7 +301,7 @@ func TestRunAsReconcilerLeaderSerializesConcurrentReplicas(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runAsReconcilerLeader(ctx, repos, cfg, "test/leader", func() { calls++ })
+	runAsReconcilerLeader(ctx, repos, cfg, "test/leader", func(context.Context) { calls++ })
 	if calls != 1 {
 		t.Fatalf("expected fn to run once the lease is free, got %d calls", calls)
 	}
@@ -311,6 +311,63 @@ func TestRunAsReconcilerLeaderSerializesConcurrentReplicas(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("expected the lease to be free again after runAsReconcilerLeader returned: ok=%v err=%v", ok, err)
 	}
+}
+
+// A pass longer than the lease keeps it; losing the lease ends the pass
+func TestRunAsReconcilerLeaderRenewsLease(t *testing.T) {
+	const key = "reconciler:test/long:31337"
+	cfg := config.Config{ChainID: 31337}
+	acquire := func(t *testing.T, repos *repository.Repositories) bool {
+		t.Helper()
+		_, ok, err := repos.NonceLeases.Acquire(t.Context(), key, "other-replica", time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+
+	t.Run("kept", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			repos := memory.New()
+			runAsReconcilerLeader(t.Context(), repos, cfg, "test/long", func(ctx context.Context) {
+				for i := 0; i < 5; i++ {
+					time.Sleep(reconcilerLeaseTTL)
+					if ctx.Err() != nil {
+						t.Fatal("the pass was stopped although it held the lease")
+					}
+					if acquire(t, repos) {
+						t.Fatal("another replica took the lease during the pass")
+					}
+				}
+			})
+			if !acquire(t, repos) {
+				t.Error("the lease is still held after the pass")
+			}
+		})
+	})
+
+	t.Run("lost", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			repos := memory.New()
+			repos.NonceLeases = lostLeases{repos.NonceLeases}
+			runAsReconcilerLeader(t.Context(), repos, cfg, "test/long", func(ctx context.Context) {
+				select {
+				case <-ctx.Done():
+				case <-time.After(reconcilerLeaseTTL):
+					t.Error("the pass went on after the lease was lost")
+				}
+			})
+		})
+	})
+}
+
+// lostLeases answers every renewal as if another replica had taken the lease over
+type lostLeases struct {
+	repository.NonceLeaseRepository
+}
+
+func (lostLeases) Renew(context.Context, string, string, uint64, time.Duration) (bool, error) {
+	return false, nil
 }
 
 // Watch Security.Strategy after Vault.setStrategy, including on restart; retain

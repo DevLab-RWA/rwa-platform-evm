@@ -71,6 +71,34 @@ func TestKYCWebhookAlertsOnMonitoringHitForAllowedWallet(t *testing.T) {
 	}
 }
 
+// A hold that arrives while the approval is still being sent must alert as well
+func TestKYCWebhookAlertsOnHoldBeforeApprovalIsSent(t *testing.T) {
+	env := setupTestApp(t)
+	sumsub, err := kyc.New(kyc.Config{Mode: kyc.ModeSumsub, Sumsub: kyc.SumsubConfig{AppToken: "app", SecretKey: "sec", WebhookSecret: "whsecret"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.app.KYC = sumsub
+	wallet := addr("0xB0B0")
+	if err := env.app.Repos.Investors.Upsert(context.Background(), &models.Investor{Address: wallet, Status: models.ComplianceUnknown, OwnershipVerified: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, event := range []string{
+		`"type":"applicantReviewed","reviewResult":{"reviewAnswer":"GREEN"}`,
+		`"type":"applicantOnHold"`,
+	} {
+		payload := []byte(`{"applicantId":"a1","externalUserId":"` + wallet + `",` + event + `,"correlationId":"op-1","createdAtMs":"` + nowMs() + `"}`)
+		w := doJSONRaw(t, env.router, http.MethodPost, "/api/v1/compliance/webhook", payload,
+			map[string]string{"X-Payload-Digest": sign(payload, "whsecret")})
+		if w.Code != http.StatusAccepted {
+			t.Fatalf("status = %d, want 202, body=%s", w.Code, w.Body.String())
+		}
+	}
+	if got := monitoringAlerts(t, env); len(got) != 1 || got[0] != wallet {
+		t.Fatalf("alerts = %v, want one for %s", got, wallet)
+	}
+}
+
 // A walletless Onfido signal alerts without creating a KYC decision record
 func TestKYCWebhookAlertsOnOnfidoWatchlistSignal(t *testing.T) {
 	env := setupTestApp(t)
