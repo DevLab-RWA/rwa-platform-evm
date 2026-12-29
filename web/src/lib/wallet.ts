@@ -35,6 +35,7 @@ import {
   vaultErrorsAbi,
 } from "./abis";
 import { findNetwork, toAddChainParams } from "./networks";
+import { waitMined } from "./pendingTx";
 import type { ContractCall } from "./safeBatch";
 
 export interface InjectedProvider {
@@ -376,18 +377,15 @@ export async function findOnChainDistribution(
   return null;
 }
 
-/** Waits for a successful receipt; mined reverts throw before approval-dependent spending */
+/**
+ * Waits for a successful receipt, however long it takes; mined reverts throw before
+ * approval-dependent spending
+ */
 export async function waitForTxReceipt(hash: Hex): Promise<void> {
   const provider = getInjectedProvider();
   if (!provider) throw new Error("No injected wallet found.");
-  const client = createPublicClient({
-    transport: custom(provider),
-    pollingInterval: 250,
-  });
-  const receipt = await client.waitForTransactionReceipt({
-    hash,
-    timeout: 60_000,
-  });
+  const client = createPublicClient({ transport: custom(provider) });
+  const receipt = await waitMined(client, hash);
   if (receipt.status !== "success") {
     throw new Error(
       `Transaction ${hash} was mined but reverted on-chain. Contract state is unchanged.`,

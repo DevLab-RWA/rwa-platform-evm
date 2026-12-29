@@ -4,6 +4,7 @@ import { Login } from "./Login";
 import { SessionControls } from "./SessionControls";
 import { WalletConnectButton } from "./WalletConnectButton";
 import { NetworkSwitcher } from "./NetworkSwitcher";
+import { PendingTxNotice } from "./PendingTxNotice";
 import { useAuthSession } from "../hooks/useAuthSession";
 import { api } from "../lib/client";
 import { hasIncomeDistributor } from "../lib/projectVersion";
@@ -87,6 +88,7 @@ export function AppLayout() {
       </nav>
 
       <main id="main-content" className="app-main" tabIndex={-1} ref={mainRef}>
+        <PendingTxNotice />
         <Suspense
           fallback={
             <div className="async-state async-state--loading" role="status">

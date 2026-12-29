@@ -1,6 +1,7 @@
 import { Suspense, lazy } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { InvestorHeader } from "./components/InvestorHeader";
+import { PendingTxNotice } from "./components/PendingTxNotice";
 
 // The investor screen is code-split so the shell (header, skip link) paints
 // while its bundle loads. lazy() needs a default export, so the route's named
@@ -19,6 +20,7 @@ export default function App() {
       <InvestorHeader />
 
       <main id="main-content" className="app-main" tabIndex={-1}>
+        <PendingTxNotice />
         <Suspense
           fallback={
             <div className="async-state async-state--loading" role="status">

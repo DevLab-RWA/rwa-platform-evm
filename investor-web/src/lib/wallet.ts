@@ -31,6 +31,7 @@ import { oracleReason } from "./v3";
 import { roundFromRevert, type OrderReadArgs, type OrderRound } from "./v4";
 import { formatUnixSeconds } from "./format";
 import { findNetwork, toAddChainParams } from "./networks";
+import { waitMined } from "./pendingTx";
 
 export interface InjectedProvider {
   request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
@@ -347,20 +348,14 @@ export function formatWithDecimals(raw: string, decimals: number): string {
 }
 
 /**
- * Wait for a receipt with 250 ms polls and a 60 s timeout. Reject mined reverts so callers
- * can refresh state after a successful receipt.
+ * Wait for a receipt, however long it takes. Reject mined reverts so callers can refresh state
+ * after a successful receipt.
  */
 export async function waitForTxReceipt(hash: Hex): Promise<TransactionReceipt> {
   const provider = getInjectedProvider();
   if (!provider) throw new Error("No injected wallet found.");
-  const client = createPublicClient({
-    transport: custom(provider),
-    pollingInterval: 250,
-  });
-  const receipt = await client.waitForTransactionReceipt({
-    hash,
-    timeout: 60_000,
-  });
+  const client = createPublicClient({ transport: custom(provider) });
+  const receipt = await waitMined(client, hash);
   if (receipt.status === "reverted") {
     throw new Error(`Transaction ${hash} was mined but reverted on-chain.`);
   }
