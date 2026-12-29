@@ -207,10 +207,7 @@ func (s *Service) stillDeployed(ctx context.Context, p *models.Project) (bool, e
 	} else if err != nil {
 		return false, fmt.Errorf("project: fetch deploy receipt: %w", err)
 	}
-	if receipt.Status != types.ReceiptStatusSuccessful {
-		return false, nil
-	}
-	deployed, err := s.deployedEvent(receipt)
+	deployed, err := s.deployedEvent(receipt) // nil for a reverted transaction, which has no logs
 	if err != nil || deployed == nil {
 		return false, err
 	}

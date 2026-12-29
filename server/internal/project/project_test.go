@@ -371,6 +371,7 @@ func (f *verifyFixture) seedDeployEvent(t *testing.T, chainEvents *memory.ChainE
 		Data: map[string]any{
 			"projectId":     common.Hash(f.cfg.ProjectID).Hex(),
 			"profileDigest": common.Hash(f.cfg.ProfileDigest).Hex(),
+			"token":         f.tokenAddr.Hex(),
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -1179,6 +1180,34 @@ func TestReconcileDeploymentKeepsProjectWhileIndexerRewinds(t *testing.T) {
 	reconcile("after indexing again")
 }
 
+// A project of another profile is not kept: its event would never be adopted again
+func TestReconcileDeploymentDropsProjectOfAnotherProfile(t *testing.T) {
+	ctx := context.Background()
+	f := newVerifyFixture(t)
+	chainEvents := memory.NewChainEventRepository()
+	f.seedDeployEvent(t, chainEvents)
+	if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.svc.GetProject(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ProfileDigest = common.HexToHash("0x01").Hex()
+	if err := f.projectRepo.Upsert(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chainEvents.DeleteFromBlock(ctx, 31337, f.factoryAddr.Hex(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusUndeployed {
+		t.Errorf("status = %s, want Undeployed", p.Status)
+	}
+}
+
 // A reorg can include the same deploy transaction again with other contract addresses
 func TestReconcileDeploymentFollowsMovedAddresses(t *testing.T) {
 	ctx := context.Background()
@@ -1193,6 +1222,17 @@ func TestReconcileDeploymentFollowsMovedAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.Addresses.Token = common.HexToAddress("0x01d").Hex() // adopted before the reorg
+	if err := f.projectRepo.Upsert(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusActive || p.Addresses.Token != f.tokenAddr.Hex() {
+		t.Fatalf("project = %s with token %s, want Active with %s", p.Status, p.Addresses.Token, f.tokenAddr.Hex())
+	}
+
+	// the same while the event is not indexed
 	if err := f.projectRepo.Upsert(ctx, p); err != nil {
 		t.Fatal(err)
 	}
@@ -1241,6 +1281,9 @@ func TestAcceptChanges(t *testing.T) {
 			if !strings.Contains(list, want) {
 				t.Errorf("changes do not mention %q:\n%s", want, list)
 			}
+		}
+		if p.Treasury == treasury.Hex() || p.Auditor == auditor.Hex() {
+			t.Errorf("treasury %s, auditor %s: the project must keep its deployment values", p.Treasury, p.Auditor)
 		}
 		// the next pass keeps the decision
 		chainEvents := memory.NewChainEventRepository()

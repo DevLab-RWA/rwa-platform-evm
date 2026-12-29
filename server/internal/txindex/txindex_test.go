@@ -171,6 +171,43 @@ func TestDedupSkipsManagerTx(t *testing.T) {
 	}
 }
 
+// Whichever was stored first, the manager's record wins over the derived one
+func TestDedupPrefersManagerTx(t *testing.T) {
+	for name, managerAge := range map[string]time.Duration{"manager first": time.Hour, "derived first": -time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			repos := memory.New()
+			now := time.Now()
+			derived := &models.Transaction{ID: models.EventDerivedTxIDPrefix + "0xw8", ChainID: txChainID, TxHash: "0xw8", Kind: "old", Status: models.TxConfirmed, SubmittedAt: now}
+			manager := &models.Transaction{ID: "mgr-1", ChainID: txChainID, TxHash: "0xw8", Status: models.TxConfirmed, SubmittedAt: now.Add(-managerAge)}
+			for _, tx := range []*models.Transaction{derived, manager} {
+				if err := repos.Transactions.Create(context.Background(), tx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			seedEvent(t, repos, vaultAddr, "0xw8", "ProceedsWithdrawn", 61, 0, false,
+				map[string]any{"treasury": tokenAddr, "quoteAmount": "9", "caller": callerAddr})
+			run(t, repos)
+			if got := getEvtTx(t, repos, "0xw8").Kind; got != "old" {
+				t.Errorf("the derived record was rewritten as %q", got)
+			}
+		})
+	}
+}
+
+// A record of another chain does not hide the event, even with the same hash
+func TestDedupIgnoresOtherChains(t *testing.T) {
+	repos := memory.New()
+	if err := repos.Transactions.Create(context.Background(), &models.Transaction{ID: "other-chain", ChainID: 1, TxHash: "0xw9", Status: models.TxConfirmed}); err != nil {
+		t.Fatal(err)
+	}
+	seedEvent(t, repos, vaultAddr, "0xw9", "ProceedsWithdrawn", 60, 0, false,
+		map[string]any{"treasury": tokenAddr, "quoteAmount": "9", "caller": callerAddr})
+	run(t, repos)
+	if got := getEvtTx(t, repos, "0xw9").ChainID; got != txChainID {
+		t.Errorf("ChainID = %d, want %d", got, txChainID)
+	}
+}
+
 // Soft-removing or deleting all backing events marks the derived record TxReorged
 // without deleting it
 func TestReorgFlipsToReorged(t *testing.T) {
@@ -190,6 +227,14 @@ func TestReorgFlipsToReorged(t *testing.T) {
 	run(t, repos)
 	if got := getEvtTx(t, repos, "0xw2").Status; got != models.TxReorged {
 		t.Fatalf("Status after rollback = %q, want reorged", got)
+	}
+
+	// the same block is indexed again
+	seedEvent(t, repos, vaultAddr, "0xw2", "ProceedsWithdrawn", 40, 0, false,
+		map[string]any{"treasury": tokenAddr, "quoteAmount": "7", "caller": callerAddr})
+	run(t, repos)
+	if got := getEvtTx(t, repos, "0xw2").Status; got != models.TxConfirmed {
+		t.Fatalf("Status after the event returned = %q, want confirmed", got)
 	}
 
 	// also cover the soft-removed path on a different tx
@@ -223,6 +268,9 @@ func TestIdempotentAcrossRuns(t *testing.T) {
 	}
 	if !first.SubmittedAt.Equal(second.SubmittedAt) {
 		t.Errorf("SubmittedAt drifted across runs: %v -> %v", first.SubmittedAt, second.SubmittedAt)
+	}
+	if !first.UpdatedAt.Equal(second.UpdatedAt) {
+		t.Errorf("an unchanged record was written again: %v -> %v", first.UpdatedAt, second.UpdatedAt)
 	}
 }
 

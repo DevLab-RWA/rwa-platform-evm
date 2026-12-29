@@ -573,6 +573,46 @@ func TestIndexerNoticesCheckpointReplacedDuringPoll(t *testing.T) {
 	}
 }
 
+// forkedSource answers for one block with a header of another fork, like a pool of RPC nodes
+type forkedSource struct {
+	*FakeSource
+	block uint64
+}
+
+func (s *forkedSource) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
+	header, err := s.FakeSource.HeaderByNumber(ctx, number)
+	if err == nil && s.block != 0 && number.Uint64() == s.block {
+		other := *header
+		other.ParentHash = common.HexToHash("0xf0")
+		header = &other
+	}
+	return header, err
+}
+
+func TestIndexerReportsNodesThatDisagree(t *testing.T) {
+	ctx := context.Background()
+	fake := NewFakeSource()
+	source := &forkedSource{FakeSource: fake}
+	idx, _, checkpoints := indexedChain(t, source, fake, 5, 5)
+	fake.SetHeader(6, 1)
+	fake.SetHead(6)
+	source.block = 6
+	if err := idx.Poll(ctx); !errors.Is(err, errCheckpointReplaced) {
+		t.Errorf("Poll = %v, want errCheckpointReplaced", err)
+	}
+	if cp, _ := checkpoints.Get(ctx, chainID, CheckpointAddress); cp.LastBlock != 5 {
+		t.Errorf("checkpoint = %d, want 5", cp.LastBlock)
+	}
+
+	source.block = 0
+	if err := idx.Poll(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if cp, _ := checkpoints.Get(ctx, chainID, CheckpointAddress); cp.LastBlock != 6 {
+		t.Errorf("checkpoint = %d, want 6 once the nodes agree", cp.LastBlock)
+	}
+}
+
 // TestIndexerReplayAfterRollbackStaysIdempotent checks repeated polls after
 // rollback/rescan without duplicate events
 func TestIndexerReplayAfterRollbackStaysIdempotent(t *testing.T) {
@@ -621,6 +661,24 @@ func TestIndexerReplayAfterRollbackStaysIdempotent(t *testing.T) {
 // TestIndexerScanLogsRestrictedRPCRange splits a 40-block backfill into FilterLogs
 // calls of at most 10 blocks through WithMaxLogRange, satisfying the provider limit
 // while ingesting every log
+func TestIsRangeTooLargeError(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"query returned more than 10000 results":         true,
+		"eth_getLogs block range limit exceeded":         true,
+		"Rate limit exceeded, retry in 1s":               false,
+		"429 Too Many Requests: rate limit exceeded":     false,
+		"dial tcp 127.0.0.1:8545: connect: refused":      false,
+		"response size exceeded, use a smaller interval": true,
+	} {
+		if got := isRangeTooLargeError(errors.New(msg)); got != want {
+			t.Errorf("%q = %v, want %v", msg, got, want)
+		}
+	}
+	if isRangeTooLargeError(nil) {
+		t.Error("nil is not a range error")
+	}
+}
+
 func TestIndexerScanLogsRestrictedRPCRange(t *testing.T) {
 	source := NewFakeSource()
 	for i := uint64(1); i <= 40; i++ {
