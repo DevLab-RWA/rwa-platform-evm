@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -368,6 +369,32 @@ type lostLeases struct {
 
 func (lostLeases) Renew(context.Context, string, string, uint64, time.Duration) (bool, error) {
 	return false, nil
+}
+
+func TestCachedCheckReusesResult(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		failing := errors.New("chain: down")
+		check := cachedCheck(func(ctx context.Context) error {
+			calls++
+			if _, ok := ctx.Deadline(); !ok {
+				t.Error("the check has no time limit")
+			}
+			if calls == 1 {
+				return failing
+			}
+			return nil
+		})
+		for i := 0; i < 5; i++ {
+			if err := check(); !errors.Is(err, failing) {
+				t.Fatalf("check %d = %v, want the first result", i, err)
+			}
+		}
+		time.Sleep(readyCheckTTL)
+		if err := check(); err != nil || calls != 2 {
+			t.Fatalf("after the TTL: error %v, %d calls, want nil and 2", err, calls)
+		}
+	})
 }
 
 // Watch Security.Strategy after Vault.setStrategy, including on restart; retain

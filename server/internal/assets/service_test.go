@@ -1,6 +1,7 @@
 package assets
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"encoding/json"
@@ -16,6 +17,7 @@ import (
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/eip712"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/ipfs"
 )
 
 type stubIPFS struct{ calls int }
@@ -261,5 +263,99 @@ func TestCreateRecordReservesRecordBeforePublish(t *testing.T) {
 	}
 	if ipfsStub.calls != 1 {
 		t.Fatalf("publish must NOT run for a duplicate create; call count = %d", ipfsStub.calls)
+	}
+}
+
+// flakyIPFS refuses content while down
+type flakyIPFS struct {
+	*ipfs.FakeClient
+	down bool
+}
+
+func (f *flakyIPFS) AddRaw(ctx context.Context, data []byte) (string, error) {
+	if f.down {
+		return "", errors.New("connection refused")
+	}
+	return f.FakeClient.AddRaw(ctx, data)
+}
+
+// A record stored while IPFS was down cannot be packaged until its metadata is published
+func TestBuildPackagePublishesWhatCreateCouldNot(t *testing.T) {
+	ctx := context.Background()
+	_, profile := mustProfileAndDigest(t)
+	auditorKey, _ := crypto.GenerateKey()
+	svc, records := newTestService(t, auditorKey, common.HexToAddress("0xC0DE"), common.HexToAddress("0xFADE"))
+	node := &flakyIPFS{FakeClient: ipfs.NewFakeClient(), down: true}
+	backup := ipfs.Destination{Name: "backup", Client: &flakyIPFS{FakeClient: ipfs.NewFakeClient(), down: true}}
+	publications := ipfs.NewReplicationManager(node, []ipfs.Destination{backup}, 1, memory.NewPublicationRepository())
+	svc.ipfs = publications
+
+	req := CreateRecordRequest{RecordID: "BAR-IPFS", Asset: json.RawMessage(`{"serialNumber":"1","weightGrams":"1","purity":"999"}`), Amount: "1"}
+	if _, err := svc.CreateRecord(ctx, profile, profile.ProjectID, req); !errors.Is(err, ErrMetadataNotPublished) {
+		t.Fatalf("CreateRecord with IPFS down: %v, want ErrMetadataNotPublished", err)
+	}
+	rec, err := records.Get(ctx, "BAR-IPFS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BuildPackage(ctx, rec, profile.Digest, profile.Canonical); !errors.Is(err, ErrMetadataNotPublished) {
+		t.Fatalf("BuildPackage with IPFS down: %v, want ErrMetadataNotPublished", err)
+	}
+
+	node.down = false
+	if _, err := svc.BuildPackage(ctx, rec, profile.Digest, profile.Canonical); err != nil {
+		t.Fatalf("BuildPackage with only the backup down: %v", err)
+	}
+	if done, err := publications.IsPublished(ctx, rec.RecordID, rec.CID); err != nil || !done {
+		t.Fatalf("the metadata is not published: %v, %v", done, err)
+	}
+	// Published once, the package no longer depends on the node
+	node.down = true
+	if _, err := svc.BuildPackage(ctx, rec, profile.Digest, profile.Canonical); err != nil {
+		t.Fatalf("BuildPackage after publication: %v", err)
+	}
+}
+
+// After a mint the package must stay the one the auditor signed, whoever is the auditor now
+func TestBuildPackageKeepsSignedAuditor(t *testing.T) {
+	for _, status := range []models.RecordStatus{models.RecordStatusSigned, models.RecordStatusMinted} {
+		t.Run(string(status), func(t *testing.T) {
+			ctx := context.Background()
+			_, profile := mustProfileAndDigest(t)
+			auditorKey, _ := crypto.GenerateKey()
+			svc, _ := newTestService(t, auditorKey, common.HexToAddress("0xC0DE"), common.HexToAddress("0xFADE"))
+			req := CreateRecordRequest{RecordID: "BAR-OLD", Asset: json.RawMessage(`{"serialNumber":"1","weightGrams":"1","purity":"999"}`), Amount: "1"}
+			rec, err := svc.CreateRecord(ctx, profile, profile.ProjectID, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			build := func() []byte {
+				t.Helper()
+				zip, err := svc.BuildPackage(ctx, rec, profile.Digest, profile.Canonical)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return zip
+			}
+			signed := build()
+			row, err := svc.packages.Get(ctx, rec.RecordID)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			svc.SetAuditor(common.HexToAddress("0xA0D1"))
+			rec.Status = status
+			if !bytes.Equal(build(), signed) {
+				t.Error("the package changed with the auditor")
+			}
+			if after, err := svc.packages.Get(ctx, rec.RecordID); err != nil || *after != *row {
+				t.Errorf("the stored row changed: %+v, %v, want %+v", after, err, row)
+			}
+
+			rec.Status = models.RecordStatusPending
+			if bytes.Equal(build(), signed) {
+				t.Error("a Pending record must be packaged for the current auditor")
+			}
+		})
 	}
 }

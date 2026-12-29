@@ -15,6 +15,7 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/config"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/keeper"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/keys"
 )
@@ -36,6 +37,7 @@ func run(configPath string, once bool) error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
+	log.SetOutput(config.RedactLogs(os.Stderr, cfg.RPCURL))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

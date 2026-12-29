@@ -271,7 +271,7 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** @description Admin-only ComplianceRegistry.setStatus submission through the server compliance key; returns a tracked transaction. Guard refusals return 409 without submitting: holder_cap_reached for a new wallet over compliance.max_allowed_wallets, or sanctioned_address for any listed wallet, including renewals. Counted-wallet renewals bypass the cap; Blocked submissions bypass both guards. */
+    /** @description Admin-only ComplianceRegistry.setStatus submission through the server compliance key; returns a tracked transaction. Guard refusals return 409 without submitting: holder_cap_reached for a new wallet over compliance.max_allowed_wallets, or sanctioned_address for any listed wallet, including renewals. Counted-wallet renewals bypass the cap; Blocked submissions bypass both guards. An Idempotency-Key that already belongs to a different status change returns 409 conflict. */
     post: operations["setComplianceStatus"];
     delete?: never;
     options?: never;
@@ -325,6 +325,7 @@ export interface paths {
     };
     get: operations["listRecords"];
     put?: never;
+    /** @description Stores the record, then publishes its metadata to IPFS. 503 ipfs_unavailable means that the record is stored but not published: do not create it again, downloading its package publishes it. */
     post: operations["createRecord"];
     delete?: never;
     options?: never;
@@ -339,6 +340,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
+    /** @description Builds a Pending record's package with the current auditor, first publishing its metadata to IPFS if creation could not; 503 ipfs_unavailable means that failed again. Signed and Minted records keep the auditor they were packaged for. */
     get: operations["downloadPackage"];
     put?: never;
     post?: never;
@@ -380,7 +382,7 @@ export interface paths {
     put?: never;
     /**
      * Prepare a burn against a Minted record
-     * @description Returns a Pending burn, reserving its amount from the record amount minus Burned and unexpired Pending burns. Download its package for the auditor. Returns 400 for malformed amounts or metadata rejected by the stored profile, 404 for an unknown record, and 409 for a non-Minted record or an amount above remaining.
+     * @description Returns a Pending burn, reserving its amount from the record amount minus Burned and unexpired Pending burns. Download its package for the auditor. Returns 400 for malformed amounts or metadata rejected by the stored profile, 404 for an unknown record, 409 for a non-Minted record or an amount above remaining, and 503 when IPFS does not accept the metadata, in which case no burn is created.
      */
     post: operations["createBurn"];
     delete?: never;
@@ -1810,6 +1812,7 @@ export interface operations {
           "application/json": components["schemas"]["AssetRecord"];
         };
       };
+      503: components["responses"]["Error"];
     };
   };
   downloadPackage: {
@@ -1832,6 +1835,7 @@ export interface operations {
           "application/zip": string;
         };
       };
+      503: components["responses"]["Error"];
     };
   };
   reissueRecord: {
@@ -1916,6 +1920,7 @@ export interface operations {
       400: components["responses"]["Error"];
       404: components["responses"]["Error"];
       409: components["responses"]["Error"];
+      503: components["responses"]["Error"];
     };
   };
   downloadBurnPackage: {

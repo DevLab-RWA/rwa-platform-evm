@@ -14,6 +14,7 @@ import (
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auth"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/compliance"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
@@ -224,6 +225,10 @@ func (app *App) setComplianceStatus(c *gin.Context) {
 	tx, err := app.Status.SetStatus(c.Request.Context(), c.GetHeader("Idempotency-Key"), common.HexToAddress(body.Address), status, body.ValidUntil)
 	if err != nil {
 		app.recordAuditResult(c.Request.Context(), intentID, "compliance", actor, "compliance.setStatus", body.Address, false, map[string]any{"error": err.Error()})
+		if errors.Is(err, blockchain.ErrIdempotencyKeyReused) {
+			fail(c, http.StatusConflict, CodeConflict, "this Idempotency-Key was already used for a different status change; send a new key")
+			return
+		}
 		failInternal(c, err)
 		return
 	}

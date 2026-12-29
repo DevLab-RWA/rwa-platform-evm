@@ -12,6 +12,7 @@ import (
 	"log"
 	"math/big"
 	"net/http"
+	"os"
 	"os/signal"
 	"sync"
 	"sync/atomic"
@@ -66,6 +67,7 @@ func main() {
 	if err != nil {
 		log.Fatalf("config: %v", err)
 	}
+	log.SetOutput(config.RedactLogs(os.Stderr, cfg.MongoURI, cfg.ChainRPCURL))
 
 	repos, mongoClient := connectRepositories(ctx, cfg)
 	if mongoClient != nil {
@@ -481,7 +483,10 @@ func buildApp(cfg config.Config, addrs models.Addresses, auditor string, repos *
 		app.Webhooks = compliance.NewWebhookService(repos.KYCEvents, repos.Investors, cfg.KYCWebhookHMACSecret)
 	}
 	if addrs.Compliance != "" {
-		app.Status = compliance.NewStatusService(txs, common.HexToAddress(addrs.Compliance), collectSigner(&providers, loadSigner("compliance", cfg.ComplianceKeyHex, cfg)))
+		// Without the key, status writes answer "not configured" and approvals wait
+		if signer := collectSigner(&providers, loadSigner("compliance", cfg.ComplianceKeyHex, cfg)); signer != nil {
+			app.Status = compliance.NewStatusService(txs, common.HexToAddress(addrs.Compliance), signer)
+		}
 	}
 
 	if addrs.Vault != "" {
@@ -499,31 +504,31 @@ func buildApp(cfg config.Config, addrs models.Addresses, auditor string, repos *
 	app.FinalityConfirmations = cfg.Confirmations
 
 	// Check Mongo health when a persistent backend is in use
-	app.ReadyCheck = func() error {
+	app.ReadyCheck = cachedCheck(func(ctx context.Context) error {
 		// Recheck RPC chain identity when readiness is queried
-		id, err := chainClient.ChainID(context.Background())
+		id, err := chainClient.ChainID(ctx)
 		if err != nil {
 			return fmt.Errorf("chain: %w", err)
 		}
 		if id == nil || id.Int64() != cfg.ChainID {
 			return fmt.Errorf("chain: RPC chainId %v != configured %d", id, cfg.ChainID)
 		}
-		if _, err := chainClient.BlockNumber(context.Background()); err != nil {
+		if _, err := chainClient.BlockNumber(ctx); err != nil {
 			return fmt.Errorf("chain: %w", err)
 		}
 		if mongoClient != nil {
-			if err := mongoClient.Ping(context.Background(), nil); err != nil {
+			if err := mongoClient.Ping(ctx, nil); err != nil {
 				return fmt.Errorf("storage: %w", err)
 			}
 		}
 		// Report not_ready while the indexer requires reconciliation
-		if unsafe, err := indexerUnsafe(context.Background(), repos, cfg.ChainID); err != nil {
+		if unsafe, err := indexerUnsafe(ctx, repos, cfg.ChainID); err != nil {
 			return fmt.Errorf("indexer: %w", err)
 		} else if unsafe {
 			return errors.New("indexer: reconciliation required; chain-derived state is paused pending operator recovery")
 		}
 		return nil
-	}
+	})
 	app.LastIndexedBlock = func() uint64 {
 		cp, err := repos.IndexerCheckpoints.Get(context.Background(), cfg.ChainID, indexer.CheckpointAddress)
 		if err != nil {
@@ -809,6 +814,11 @@ func evaluateAlerts(ctx context.Context, cfg config.Config, repos *repository.Re
 	} else {
 		findings = append(findings, alerts.EvaluateBlockedTransactions(txs, now)...)
 	}
+	if events, err := repos.KYCEvents.ListPending(ctx); err != nil {
+		log.Printf("platform: alert evaluation: listing KYC decisions: %v", err)
+	} else {
+		findings = append(findings, alerts.EvaluateWaitingDecisions(events, alerts.KYCDecisionSLA, now)...)
+	}
 	if p, err := repos.Projects.Get(ctx); err == nil {
 		findings = append(findings, alerts.EvaluateScheduledAuditorChange(p, now)...)
 	} else if !errors.Is(err, repository.ErrNotFound) {
@@ -977,6 +987,31 @@ func runTicker(ctx context.Context, interval time.Duration, fn func()) {
 		case <-ticker.C:
 			fn()
 		}
+	}
+}
+
+// Bounds on the public readiness check: how long one may take and how long its result is
+// reused, so that callers cannot spend the RPC quota
+const (
+	readyCheckTimeout = 5 * time.Second
+	readyCheckTTL     = 2 * time.Second
+)
+
+// cachedCheck runs check at most once per readyCheckTTL
+func cachedCheck(check func(ctx context.Context) error) func() error {
+	var mu sync.Mutex
+	var checked time.Time
+	var result error
+	return func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		if checked.IsZero() || time.Since(checked) >= readyCheckTTL {
+			ctx, cancel := context.WithTimeout(context.Background(), readyCheckTimeout)
+			defer cancel()
+			result = check(ctx)
+			checked = time.Now()
+		}
+		return result
 	}
 }
 

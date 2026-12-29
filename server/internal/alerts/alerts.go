@@ -11,7 +11,7 @@ import (
 
 // Alert is one finding from an evaluator
 type Alert struct {
-	Kind         string // "pending_redemption_sla", "funded_claim_failure", "pending_purchase_sla", "auditor_change_scheduled" or "transaction_blocked"
+	Kind         string // "pending_redemption_sla", "funded_claim_failure", "pending_purchase_sla", "auditor_change_scheduled", "transaction_blocked" or "kyc_decision_waiting"
 	RedemptionID string // set for redemption findings
 	OrderID      string // set for purchase-order findings
 	TxID         string // set for transaction findings
@@ -137,6 +137,29 @@ func EvaluateBlockedTransactions(txs []*models.Transaction, now time.Time) []Ale
 			Age:   max(now.Sub(tx.UpdatedAt), 0),
 			Message: fmt.Sprintf("transaction %s (%s, nonce %d) of %s was not mined after all its fee bumps and blocks that key",
 				tx.ID, tx.Kind, tx.Nonce, tx.From),
+		})
+	}
+	return out
+}
+
+// KYCDecisionSLA is how long an accepted KYC decision may wait for its transaction
+const KYCDecisionSLA = 10 * time.Minute
+
+// EvaluateWaitingDecisions reports KYC decisions that no transaction carries yet, for example
+// because the compliance key is not loaded or the RPC does not answer
+func EvaluateWaitingDecisions(events []*models.KYCEvent, threshold time.Duration, now time.Time) []Alert {
+	var out []Alert
+	for _, e := range events {
+		age := now.Sub(e.ReceivedAt)
+		if e.ApplyStatus != models.KYCApplyAccepted || age < threshold {
+			continue
+		}
+		out = append(out, Alert{
+			Kind:  "kyc_decision_waiting",
+			Since: e.ReceivedAt,
+			Age:   age,
+			Message: fmt.Sprintf("the %s decision for %s has waited %s for its transaction; check the compliance key and the RPC",
+				e.Outcome, e.Address, age.Round(time.Second)),
 		})
 	}
 	return out

@@ -209,6 +209,18 @@ func (rm *ReplicationManager) IsDurablyPublished(ctx context.Context, id, expect
 	return rec.State == models.PublicationReplicated && rec.CID == expectedCID, nil
 }
 
+// IsPublished reports whether the local node holds id's content under cid, whatever the
+// state of the backups
+func (rm *ReplicationManager) IsPublished(ctx context.Context, id, cid string) (bool, error) {
+	rec, err := rm.records.Get(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return rec.State != models.PublicationCreated && rec.CID == cid, nil
+}
+
 // Status returns id's PublicationRecord
 func (rm *ReplicationManager) Status(ctx context.Context, id string) (*models.PublicationRecord, error) {
 	return rm.records.Get(ctx, id)

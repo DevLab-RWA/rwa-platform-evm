@@ -533,6 +533,32 @@ func TestTxManagerSubmitIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestTxManagerSubmitRejectsKeyOfAnotherCall(t *testing.T) {
+	priv, _ := crypto.GenerateKey()
+	client := NewFakeClient()
+	mgr := NewTxManager(client, memory.NewTransactionRepository(), big.NewInt(31337), FeeModeLegacy)
+
+	to := common.HexToAddress("0x0000000000000000000000000000000000dEaD")
+	first := SubmitRequest{IdempotencyKey: "key-123", PrivateKey: priv, To: to, Data: []byte{1, 2, 3}}
+	if _, err := mgr.Submit(context.Background(), first); err != nil {
+		t.Fatal(err)
+	}
+	for name, change := range map[string]func(*SubmitRequest){
+		"data":  func(r *SubmitRequest) { r.Data = []byte{1, 2, 4} },
+		"to":    func(r *SubmitRequest) { r.To = common.HexToAddress("0xBEEF") },
+		"value": func(r *SubmitRequest) { r.Value = big.NewInt(1) },
+	} {
+		req := first
+		change(&req)
+		if _, err := mgr.Submit(context.Background(), req); !errors.Is(err, ErrIdempotencyKeyReused) {
+			t.Errorf("another %s: error = %v, want ErrIdempotencyKeyReused", name, err)
+		}
+	}
+	if len(client.SentTxs) != 1 {
+		t.Errorf("%d broadcasts, want 1", len(client.SentTxs))
+	}
+}
+
 // TestTxManagerSubmitPersistsBeforeBroadcast checks that a rejected send leaves a
 // persisted, retryable TxFailed record rather than a falsely in-flight TxPending
 func TestTxManagerSubmitPersistsBeforeBroadcast(t *testing.T) {

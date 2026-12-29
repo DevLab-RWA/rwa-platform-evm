@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/big"
 	"sync"
 	"time"
@@ -167,18 +168,46 @@ func (s *RecordService) CreateRecord(ctx context.Context, profile *Profile, proj
 		return nil, err
 	}
 
-	if err := s.publish(ctx, req.RecordID, meta.Canonical); err != nil {
+	if err := s.publish(ctx, record.RecordID, record.CID, record.MetadataRaw); err != nil {
 		return nil, err
 	}
 	return record, nil
 }
 
-// publish sends canonical metadata to IPFS when configured, keyed by id if supported
-// (ReplicationManager, but not a plain Client)
-func (s *RecordService) publish(ctx context.Context, id string, canonical []byte) error {
+// ErrMetadataNotPublished means that the local IPFS node does not hold the metadata. A record
+// is stored by then, and BuildPackage publishes again; a burn is not.
+var ErrMetadataNotPublished = errors.New("assets: metadata could not be published to IPFS")
+
+// publish makes sure IPFS, when configured, holds id's canonical metadata under cid. A failed
+// backup does not fail it: the replication check and opsctl handle those.
+func (s *RecordService) publish(ctx context.Context, id, cid string, canonical []byte) error {
 	if s.ipfs == nil {
 		return nil
 	}
+	tracker, tracked := s.ipfs.(interface {
+		IsPublished(ctx context.Context, id, cid string) (bool, error)
+	})
+	if tracked {
+		if done, err := tracker.IsPublished(ctx, id, cid); err != nil || done {
+			return err
+		}
+	}
+	err := s.pin(ctx, id, canonical)
+	if err == nil {
+		return nil
+	}
+	if tracked {
+		if done, derr := tracker.IsPublished(ctx, id, cid); derr == nil && done {
+			log.Printf("assets: %s is published, but not to every backup: %v", id, err)
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %w", ErrMetadataNotPublished, err)
+}
+
+// pin sends canonical metadata to IPFS, keyed by id if supported (ReplicationManager, but not
+// a plain Client)
+func (s *RecordService) pin(ctx context.Context, id string, canonical []byte) error {
 	if p, ok := s.ipfs.(interface {
 		Publish(ctx context.Context, id string, data []byte) (string, error)
 	}); ok {
@@ -327,15 +356,31 @@ func (s *RecordService) liveFieldsFor(record *models.AssetRecord, profileDigest 
 // metadata, recordKey, nonce, validUntil, amount and metadataDigest, plus the service's
 // chain ID, controller, current auditor and vault. Identical inputs produce identical
 // .rwa bytes; auditor rotation changes the package. It stores a models.AuditPackage
-// build row.
+// build row. A Signed or Minted record keeps the auditor and vault of its stored row, since
+// those were signed.
 func (s *RecordService) BuildPackage(ctx context.Context, record *models.AssetRecord, profileDigest [32]byte, profileRaw []byte) ([]byte, error) {
 	fields, err := s.liveFieldsFor(record, profileDigest)
 	if err != nil {
 		return nil, err
 	}
+	signed := record.Status == models.RecordStatusSigned || record.Status == models.RecordStatusMinted
+	if signed {
+		stored, err := s.packages.Get(ctx, record.RecordID)
+		if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return nil, err
+		}
+		if err == nil && stored.Nonce == record.Nonce {
+			fields.auditor, fields.vault = common.HexToAddress(stored.Auditor), common.HexToAddress(stored.Vault)
+		}
+	} else if err := s.publish(ctx, record.RecordID, record.CID, record.MetadataRaw); err != nil {
+		return nil, err
+	}
 	zipBytes, packageSHA256, typedDataDigestHex, err := s.buildFromFields(record.RecordID, fields, profileRaw, record.MetadataRaw)
 	if err != nil {
 		return nil, err
+	}
+	if signed {
+		return zipBytes, nil
 	}
 	if err := s.packages.Upsert(ctx, packageRecordFromFields(record.RecordID, fields, packageSHA256, typedDataDigestHex, len(zipBytes), record.Version, record.CID)); err != nil {
 		return nil, err

@@ -51,6 +51,9 @@ func TestCORSAllowsListedOrigin(t *testing.T) {
 	if got := w.Header().Get("Access-Control-Allow-Origin"); got != fxAllowedOrigin {
 		t.Errorf("Allow-Origin = %q, want %q", got, fxAllowedOrigin)
 	}
+	if got := w.Header().Get("Access-Control-Expose-Headers"); !strings.Contains(got, "X-Next-Cursor") {
+		t.Errorf("Expose-Headers = %q, want the pagination headers", got)
+	}
 	if !reached {
 		t.Error("handler should still run for an allowed simple request")
 	}

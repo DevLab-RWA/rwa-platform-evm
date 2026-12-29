@@ -3,6 +3,7 @@ package redemption
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -76,6 +77,16 @@ func TestIsBeneficiaryAllowed(t *testing.T) {
 	}
 	if !allowed {
 		t.Error("expected allowed=true")
+	}
+
+	// The second read must not reach the chain
+	delete(client.CallResponses, common.Bytes2Hex(data))
+	if allowed, err := svc.IsBeneficiaryAllowed(context.Background(), account); err != nil || !allowed {
+		t.Errorf("repeated read = %v, %v, want the cached true", allowed, err)
+	}
+	svc.allowed[account] = allowedResult{allowed: true, readAt: time.Now().Add(-allowedTTL)}
+	if allowed, err := svc.IsBeneficiaryAllowed(context.Background(), account); err == nil && allowed {
+		t.Error("an expired result was reused")
 	}
 }
 

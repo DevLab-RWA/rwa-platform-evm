@@ -167,7 +167,7 @@ func (s *BurnService) CreateBurn(ctx context.Context, profile *Profile, projectI
 		UpdatedAt:      now,
 	}
 	// Publish before persistence; a failed Create may leave an orphaned publication
-	if err := s.records.publish(ctx, burnID, meta.Canonical); err != nil {
+	if err := s.records.publish(ctx, burnID, meta.CID, meta.Canonical); err != nil {
 		return nil, err
 	}
 	if err := s.burns.Create(ctx, burn); err != nil {

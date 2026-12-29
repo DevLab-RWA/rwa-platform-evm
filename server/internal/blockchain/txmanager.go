@@ -1,6 +1,7 @@
 package blockchain
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"errors"
@@ -72,6 +73,9 @@ var ErrAmbiguousBroadcast = errors.New("blockchain: ambiguous broadcast outcome"
 // resolve. Submit and Replace wrap it; callers that cannot clear the record themselves,
 // such as a process with an in-memory repository, should stop instead of retrying.
 var ErrNeedsIntervention = errors.New("blockchain: operator intervention required")
+
+// ErrIdempotencyKeyReused rejects a key that already belongs to a different call
+var ErrIdempotencyKeyReused = errors.New("blockchain: idempotency key was already used for a different transaction")
 
 // isAmbiguousBroadcast classifies ErrAmbiguousBroadcast, context
 // cancellation/deadlines, net.Error and EOF errors as unknown outcomes: the node may
@@ -244,6 +248,15 @@ func (m *txManager) lockFor(addr common.Address) *sync.Mutex {
 	return l
 }
 
+// sameCall reports whether req asks for the call that tx already carries
+func sameCall(tx *models.Transaction, req SubmitRequest) bool {
+	value := "0"
+	if req.Value != nil {
+		value = req.Value.String()
+	}
+	return strings.EqualFold(tx.To, req.To.Hex()) && bytes.Equal(common.FromHex(tx.Data), req.Data) && tx.Value == value
+}
+
 // isRetryableStatus permits same-key Submit retries for TxFailed. TxReorged and
 // TxNonceConsumedExternally require the stored AllowReorgRetry flag: otherwise an
 // original or untracked replacement could still perform the operation. See
@@ -306,6 +319,8 @@ func (m *txManager) Submit(ctx context.Context, req SubmitRequest) (*models.Tran
 				return nil, err
 			}
 			existing = nil
+		} else if !sameCall(existing, req) {
+			return nil, fmt.Errorf("%w (%s)", ErrIdempotencyKeyReused, existing.ID)
 		} else if !isRetryableStatus(existing) {
 			return existing, nil // already submitted (or in flight, or ambiguous) under this key
 		}
