@@ -11,6 +11,7 @@ import {RWAToken} from "../../src/RWAToken.sol";
 import {SupplyController} from "../../src/SupplyController.sol";
 import {Vault} from "../../src/Vault.sol";
 import {OraclePriceStrategy} from "../../src/pricing/OraclePriceStrategy.sol";
+import {MockERC20} from "../mocks/token/MockERC20.sol";
 import {MockAggregatorV3} from "../mocks/oracle/MockAggregatorV3.sol";
 
 /// @dev There is no unsetEnv cheatcode, so the value "unset" stands for an absent variable
@@ -20,8 +21,8 @@ contract DeployWithUnset is Deploy {
     }
 }
 
-/// @notice Tests chain-31337 public-key fallback, ADMIN_TRANSFER_DELAY defaults/guards, strategy
-///         env bounds, empty and malformed env values and DeployFactory's inherited key guard;
+/// @notice Tests chain-31337 public-key fallback, ADMIN_TRANSFER_DELAY defaults/guards, values
+///         required off Anvil, strategy env bounds, empty and malformed env values and DeployFactory's inherited key guard;
 ///         excludes E2EFlow's INVESTOR_PK guard
 /// @dev Keep all suite writes to the variables of DeployBase in this test: vm.setEnv changes
 ///      process-wide state, so parallel test functions could race.
@@ -72,6 +73,7 @@ contract DeployScriptTest is Test {
         }
         vm.setEnv("ALLOW_ZERO_ADMIN_TRANSFER_DELAY", "unset");
         vm.setEnv("ALLOW_ZERO_AUDITOR_CHANGE_DELAY", "unset");
+        vm.setEnv("ALLOW_TEST_DEFAULTS", "unset");
     }
 
     function test_deployScripts_anvilKeyFallbackAndAdminDelayGuards() public {
@@ -103,6 +105,8 @@ contract DeployScriptTest is Test {
 
         // 4. An explicit key permits deployment; unset delay defaults to one day
         vm.setEnv("DEPLOYER_PK", "0x1234567890123456789012345678901234567890123456789012345678901234");
+        _assertProjectValuesAreRequired();
+        vm.setEnv("ALLOW_TEST_DEFAULTS", "true");
         Deploy successScript = new DeployWithUnset();
         (dep,,) = successScript.run();
         assertTrue(dep.token != address(0));
@@ -127,25 +131,23 @@ contract DeployScriptTest is Test {
         (dep,,) = overrideScript.run();
         assertEq(RWAToken(dep.token).defaultAdminDelay(), 0);
 
-        // 8. Accept type(uint48).max unchanged
-        vm.setEnv("ADMIN_TRANSFER_DELAY", vm.toString(uint256(type(uint48).max)));
+        // 8. Accept 30 days
+        vm.setEnv("ADMIN_TRANSFER_DELAY", vm.toString(uint256(30 days)));
         Deploy maxDelayScript = new DeployWithUnset();
         (dep,,) = maxDelayScript.run();
-        assertEq(RWAToken(dep.token).defaultAdminDelay(), type(uint48).max);
+        assertEq(RWAToken(dep.token).defaultAdminDelay(), 30 days);
 
-        // 9. Reject max + 1 before it wraps to zero
-        uint256 overMax = uint256(type(uint48).max) + 1;
-        vm.setEnv("ADMIN_TRANSFER_DELAY", vm.toString(overMax));
-        Deploy overflowScript = new DeployWithUnset();
-        vm.expectRevert(abi.encodeWithSelector(DeployBase.AdminTransferDelayExceedsUint48.selector, overMax));
-        overflowScript.run();
-
-        // 10. Reject larger values that would also wrap to zero
-        uint256 wrapsToZero = overMax * 3;
-        vm.setEnv("ADMIN_TRANSFER_DELAY", vm.toString(wrapsToZero));
-        Deploy wrapScript = new DeployWithUnset();
-        vm.expectRevert(abi.encodeWithSelector(DeployBase.AdminTransferDelayExceedsUint48.selector, wrapsToZero));
-        wrapScript.run();
+        // 9. Reject more, including one day in milliseconds and values that would wrap to zero
+        uint256[3] memory tooLong = [uint256(30 days) + 1, 86_400_000, (uint256(type(uint48).max) + 1) * 3];
+        for (uint256 i = 0; i < tooLong.length; i++) {
+            vm.setEnv("ADMIN_TRANSFER_DELAY", vm.toString(tooLong[i]));
+            vm.expectRevert(
+                abi.encodeWithSelector(
+                    DeployBase.EnvValueOutOfRange.selector, string("ADMIN_TRANSFER_DELAY"), tooLong[i], uint256(30 days)
+                )
+            );
+            maxDelayScript.run();
+        }
         vm.setEnv("ADMIN_TRANSFER_DELAY", "unset");
 
         _assertMalformedEnvIsRefused();
@@ -153,6 +155,39 @@ contract DeployScriptTest is Test {
         _assertAuditorDelayEnvGuards();
         _assertStrategyEnvGuards();
         _clearDeployEnv();
+    }
+
+    /// @dev Called only by the env-guard test to keep one writer. Leaves every variable unset.
+    function _assertProjectValuesAreRequired() private {
+        string[2][10] memory required = [
+            ["TOKEN_NAME", "Vault Gold"],
+            ["TOKEN_SYMBOL", "VGLD"],
+            ["PROFILE_DIGEST", vm.toString(keccak256("profile"))],
+            ["PROJECT_ID", vm.toString(keccak256("project"))],
+            ["QUOTE_TOKEN", vm.toString(address(new MockERC20("USD Coin", "USDC", 6)))],
+            ["ADMIN", "0x70997970C51812dc3A010C7d01b50e0d17dc79C8"],
+            ["AUDITOR", "0x3C44CdDdB6a900fa2b585dd299e03d12FA4293BC"],
+            ["TREASURY", "0x90F79bf6EB2c4f870365E785982E1f101E93b906"],
+            ["PURCHASE_PRICE", "3000000"],
+            ["REDEMPTION_PRICE", "2900000"]
+        ];
+        Deploy script = new DeployWithUnset();
+        for (uint256 i = 0; i < required.length; i++) {
+            vm.expectRevert(abi.encodeWithSelector(DeployBase.MissingEnvValue.selector, required[i][0]));
+            script.run();
+            vm.setEnv(required[i][0], required[i][1]);
+        }
+        (IRWAFactory.Deployment memory dep,, address quoteToken) = script.run();
+        assertEq(vm.toString(quoteToken), required[4][1]);
+        assertEq(RWAToken(dep.token).symbol(), "VGLD");
+
+        // Zero would deploy the mock
+        vm.setEnv("QUOTE_TOKEN", vm.toString(address(0)));
+        vm.expectRevert(abi.encodeWithSelector(DeployBase.MissingEnvValue.selector, string("QUOTE_TOKEN")));
+        script.run();
+        for (uint256 i = 0; i < required.length; i++) {
+            vm.setEnv(required[i][0], "unset");
+        }
     }
 
     /// @dev Called only by the env-guard test to keep one writer. No bad value may fall back to a default.

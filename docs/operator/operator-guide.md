@@ -93,7 +93,7 @@ a rescue function. Recovery requires the quote-token issuer to lift the restrict
    redemption timeout; role holders, including the income manager; treasury; and admin-transfer
    delay. The factory accepts a redemption timeout from 1 to 365 days. Setup prefills 7 days;
    `Deploy.s.sol` defaults to 14 days. Set the admin-transfer delay deliberately: the contracts
-   enforce no minimum (§4a).
+   enforce no limits, while Setup and the script accept at most 30 days (§4a).
 
    - Fixed prices: choose a pricer and purchase/redemption prices; `PRICER_ROLE` can update them.
    - Oracle prices: an `AggregatorV3Interface` feed that reports the value of one whole RWA
@@ -145,12 +145,14 @@ a rescue function. Recovery requires the quote-token issuer to lift the restrict
      Deployment is permissionless; `config.admin` receives `DEFAULT_ADMIN_ROLE`. The server
      observes `ProjectDeployed` without signing or relaying the deployment.
    - Script: `contracts/script/Deploy.s.sol` deploys the helpers, factory and one project in a
-     single run and logs their addresses. Roles default to the deployer, and omitting
-     `QUOTE_TOKEN` deploys mock USDC. `AUDITOR_CHANGE_DELAY` defaults to 0 on Anvil and 7 days
-     elsewhere; 0 elsewhere needs `ALLOW_ZERO_AUDITOR_CHANGE_DELAY=true`. Set the script's role
-     and quote-token variables outside a local chain. An empty or malformed value stops the script,
-     but a misspelled variable name does not: compare the role holders it logs with your plan
-     before you use the project. On a public network, use the gas flags from the script's header.
+     single run and logs their addresses and settings. `AUDITOR_CHANGE_DELAY` defaults to 0 on Anvil
+     and 7 days elsewhere; 0 elsewhere needs `ALLOW_ZERO_AUDITOR_CHANGE_DELAY=true`. Outside a local
+     chain the script stops unless the token name and symbol, `PROFILE_DIGEST`, `PROJECT_ID`,
+     `QUOTE_TOKEN`, `ADMIN`, `AUDITOR`, `TREASURY` and, for fixed prices, both prices are set.
+     `ALLOW_TEST_DEFAULTS=true` turns this off for a public testnet: missing roles then go to the
+     deployer, and a missing `QUOTE_TOKEN` deploys mock USDC, which anyone can mint. The other roles
+     always default to the deployer, and a misspelled variable name is not reported: compare
+     everything the script logs with your plan before you use the project. On a public network, use the gas flags from the script's header.
      For server adoption, configure the new `contract.factory_address`, broadcast
      from `security.admin_address` and set `ADMIN` to that same address.
 
@@ -291,7 +293,10 @@ Outside Anvil, `Deploy.s.sol` defaults to 24 hours and refuses zero unless
   Security screen handles these calls.
 - Transfer administration by calling `beginDefaultAdminTransfer(newAdmin)` on each governance
   contract, then having the incoming admin call `acceptDefaultAdminTransfer()` on each after
-  its delay. Both steps are available on the Security screen.
+  its delay. Both steps are available on the Security screen. The transfer does not move
+  `PAUSER_ROLE`: the old admin can still pause and unpause the project. The new admin must grant
+  `PAUSER_ROLE` on `RWAToken` to its holder and revoke it from the old admin. Do the same for any
+  other role the old admin holds.
 - Rotate the auditor on the Security screen. The admin schedules the new address
   (`scheduleAuditorChange`); after `auditorChangeDelay`, any wallet accepts it
   (`acceptAuditorChange`), which emits `AuditorChanged`. The current auditor keeps signing until
@@ -636,6 +641,7 @@ audit-log write. Repeated findings are counted on each check rather than dedupli
 | `pending_purchase_sla`     | A purchase order's Pending age reaches `alerts.pending_purchase_sla` (default 24h): no round has priced it or no keeper has settled it (§4f)       | 5 minutes                                              |
 | `auditor_change_scheduled` | an auditor change is scheduled and not yet accepted or cancelled (§4a)                                                                             | 5 minutes                                              |
 | `transaction_blocked`      | a transaction is in `needs_intervention` and blocks its signing key (§6)                                                                           | 5 minutes                                              |
+| `kyc_decision_waiting`     | an accepted KYC decision has waited 10 minutes for its transaction: the compliance key is not loaded or the RPC does not answer (§4c)              | 5 minutes                                              |
 | `config_drift`             | contract wiring differs from the expected project state (§7a)                                                                                      | 5 minutes                                              |
 | `storage_degraded`         | MongoDB ping fails                                                                                                                                 | 30 seconds, when using MongoDB                         |
 | `kyc_monitoring_hit`       | an accepted Sumsub monitoring decision concerns a projected Allowed wallet, or an Onfido monitor reports changed matches (§4c)                     | accepted Sumsub decisions; each Onfido signal delivery |

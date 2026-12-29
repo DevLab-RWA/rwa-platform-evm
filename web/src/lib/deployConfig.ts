@@ -37,6 +37,7 @@ export const MIN_TIMEOUT_SECONDS = 86_400; // 1 day
 export const MAX_TIMEOUT_SECONDS = 31_536_000; // 365 days
 
 // Auditor change delay bounds; RWAFactory enforces the maximum
+export const MAX_ADMIN_TRANSFER_DELAY_SECONDS = 2_592_000; // 30 days
 export const DEFAULT_AUDITOR_CHANGE_DELAY_SECONDS = 604_800; // 7 days
 export const MAX_AUDITOR_CHANGE_DELAY_SECONDS = 7_776_000; // 90 days
 const LOCAL_CHAIN_ID = 31337;
@@ -102,6 +103,21 @@ function uint(
 }
 
 /**
+ * Explain an invalid admin transfer delay, or return null. The contracts accept any delay, and one
+ * mistyped in milliseconds would hold every admin transfer for years.
+ */
+export function adminTransferDelayProblem(seconds: number): string | null {
+  if (
+    Number.isInteger(seconds) &&
+    seconds >= 0 &&
+    seconds <= MAX_ADMIN_TRANSFER_DELAY_SECONDS
+  ) {
+    return null;
+  }
+  return `Admin transfer delay must be a whole number of seconds up to ${MAX_ADMIN_TRANSFER_DELAY_SECONDS} (30 days).`;
+}
+
+/**
  * Checks per-strategy inputs, scales quote amounts and returns ABI-ordered config with unused
  * fields zeroed. Fixed needs a pricer and positive prices; Oracle needs a feed and max age,
  * with sequencer feed and grace period set together.
@@ -114,6 +130,8 @@ export function buildProjectConfigV3(
   if (!Number.isInteger(v.redemptionTimeout)) {
     return { error: "Redemption timeout must be a whole number of seconds." };
   }
+  const delayProblem = adminTransferDelayProblem(v.adminTransferDelay);
+  if (delayProblem) return { error: delayProblem };
 
   const required: [string, string][] = [
     ["Quote token", v.quoteToken],

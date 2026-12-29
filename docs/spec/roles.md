@@ -19,7 +19,9 @@ transfers can later leave different admins.
 
 - Transfer admin authority per contract with `beginDefaultAdminTransfer`, then
   `acceptDefaultAdminTransfer` after `adminTransferDelay`; `grantRole` cannot transfer it.
-  Contracts accept a zero delay. `Deploy.s.sol` defaults to 0 on Anvil and one day elsewhere,
+  The transfer moves no other role: grant `PAUSER_ROLE` to its new holder and revoke it from the
+  old admin. Contracts accept any delay, zero included; `Deploy.s.sol` and the Setup form accept
+  at most 30 days. `Deploy.s.sol` defaults to 0 on Anvil and one day elsewhere,
   refusing 0 off Anvil unless `ALLOW_ZERO_ADMIN_TRANSFER_DELAY=true`. The admin console's Setup
   form defaults to two days.
   The delay governs admin transfer, not other actions by the current admin.

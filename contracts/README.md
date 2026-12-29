@@ -320,6 +320,9 @@ It predates `OraclePriceStrategy` and `IncomeDistributor`; rerun analysis before
   `DEPLOYER_PK` account and `QUOTE_TOKEN` to a fresh mock. Public Anvil keys are defaults only
   on chain ID `31337`; other chain IDs require explicit `DEPLOYER_PK` and, for `E2EFlow.s.sol`,
   `INVESTOR_PK`, or `RefusingAnvilKeyFallbackOnNonAnvilChain` reverts.
+  Other chain IDs also require `TOKEN_NAME`, `TOKEN_SYMBOL`, `PROFILE_DIGEST`, `PROJECT_ID`,
+  `QUOTE_TOKEN`, `ADMIN`, `AUDITOR`, `TREASURY` and, for fixed prices, `PURCHASE_PRICE` and
+  `REDEMPTION_PRICE`; `ALLOW_TEST_DEFAULTS=true` restores the defaults for a public testnet.
   Only an absent variable gets its default. An empty or malformed value, or a mixed-case address
   with a wrong checksum, stops `Deploy.s.sol` before it sends a transaction.
   On a public network add `--slow --skip-simulation --gas-estimate-multiplier 100` here too: Forge's
