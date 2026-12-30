@@ -48,6 +48,7 @@ interface Network {
   id: number;
   height: number;
   mined?: { tx: typeof pendingTx; block: number };
+  keeps?: number; // blocks with known nonces
 }
 
 // The wallet answers for the network it shows
@@ -66,7 +67,7 @@ beforeEach(() => {
       requests++;
       if (answers === "errors") throw new Error("the network is unreachable");
       if (answers === "none") return new Promise(() => {});
-      const { id, height, mined } = shown;
+      const { id, height, mined, keeps = Infinity } = shown;
       const [first, second] = (params ?? []) as string[];
       switch (method) {
         case "eth_chainId":
@@ -80,6 +81,7 @@ beforeEach(() => {
         case "eth_getTransactionByHash":
           return shown === home && !mined ? pendingTx : null;
         case "eth_getTransactionCount":
+          if (Number(second) <= height - keeps) throw new Error("no state");
           return mined && Number(second) >= mined.block ? "0x2" : "0x1";
         case "eth_getBlockByNumber":
           return {
@@ -124,7 +126,7 @@ describe("waiting for a slow transaction", () => {
     expect(getSlowTransactions()).toEqual([]);
     await seconds(3_600);
     expect(wait.done).toBeUndefined();
-    expect(getSlowTransactions()).toEqual([HASH]);
+    expect(getSlowTransactions()).toEqual([{ hash: HASH, nonceUsed: false }]);
 
     mine(home);
     await seconds(5);
@@ -206,5 +208,41 @@ describe("waiting for a slow transaction", () => {
     mine(home, { hash: OTHER, gasPrice: "0x2" });
     await seconds(10);
     expect(wait.done).toBe("ok");
+  });
+
+  it("finds a replacement that a reorg put in a checked block", async () => {
+    const wait = start();
+    await seconds(12);
+    mine(home, { hash: OTHER, gasPrice: "0x2" });
+    home.mined!.block -= 1;
+    await seconds(15);
+    expect(wait.done).toBe("ok");
+  });
+
+  it("learns the network from the transaction, not from the first answer", async () => {
+    shown = { id: 2, height: 5 };
+    const wait = start();
+    await seconds(7);
+    shown = home;
+    await seconds(10);
+    mine(home, { hash: OTHER, gasPrice: "0x2" });
+    await seconds(10);
+    expect(wait.done).toBe("ok");
+  });
+
+  it("says that the nonce is used when the node cannot show by what", async () => {
+    home.keeps = 128;
+    const wait = start();
+    await seconds(12);
+    mine(home, { hash: OTHER, gasPrice: "0x2" });
+    home.height += 300;
+    await seconds(60);
+    expect(wait.done).toBeUndefined();
+    expect(getSlowTransactions()).toEqual([{ hash: HASH, nonceUsed: true }]);
+
+    mine(home); // the original after all, so that the wait ends
+    await seconds(5);
+    expect(wait.done).toBe("ok");
+    expect(getSlowTransactions()).toEqual([]);
   });
 });

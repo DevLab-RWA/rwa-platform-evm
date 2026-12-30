@@ -20,16 +20,22 @@ const RECENT_BLOCKS = 128n;
 
 type Listener = () => void;
 
-let slow: readonly Hex[] = [];
+export interface SlowTransaction {
+  hash: Hex;
+  /** Another transaction can have taken the nonce, but the node does not show which */
+  nonceUsed: boolean;
+}
+
+let slow: readonly SlowTransaction[] = [];
 const listeners = new Set<Listener>();
 
-function setSlow(next: readonly Hex[]): void {
+function setSlow(next: readonly SlowTransaction[]): void {
   slow = next;
   for (const listener of listeners) listener();
 }
 
 /** Transactions sent from this page that are not confirmed after a minute */
-export function getSlowTransactions(): readonly Hex[] {
+export function getSlowTransactions(): readonly SlowTransaction[] {
   return slow;
 }
 
@@ -68,8 +74,14 @@ export async function waitMined(
   hash: Hex,
 ): Promise<TransactionReceipt> {
   const client = limited(provider);
-  const timer = setTimeout(() => setSlow([...slow, hash]), SLOW_MS);
-  const findReplacement = replacementFinder(client, hash);
+  let entry: SlowTransaction = { hash, nonceUsed: false };
+  const timer = setTimeout(() => setSlow([...slow, entry]), SLOW_MS);
+  const findReplacement = replacementFinder(client, hash, (nonceUsed) => {
+    if (nonceUsed === entry.nonceUsed) return;
+    const old = entry;
+    entry = { hash, nonceUsed };
+    setSlow(slow.map((t) => (t === old ? entry : t)));
+  });
   const look = async (poll: number) => {
     // The hash covers the chain id, so no other network has a receipt for it
     const receipt = await client
@@ -91,7 +103,7 @@ export async function waitMined(
     }
   } finally {
     clearTimeout(timer);
-    if (slow.includes(hash)) setSlow(slow.filter((h) => h !== hash));
+    if (slow.includes(entry)) setSlow(slow.filter((t) => t !== entry));
   }
 }
 
@@ -104,16 +116,25 @@ type Replacement =
  * everything the wallet says while it shows another network: the same account has other
  * transactions there.
  */
-function replacementFinder(client: PublicClient, hash: Hex) {
+function replacementFinder(
+  client: PublicClient,
+  hash: Hex,
+  onNonceUsed: (used: boolean) => void,
+) {
   let chain: number | undefined;
   let tx: Awaited<ReturnType<typeof client.getTransaction>> | undefined;
   let free: bigint | undefined; // the last block seen with the nonce unused
 
   return async (): Promise<Replacement | undefined> => {
-    chain ??= await client.getChainId();
-    const switched = async () => (await client.getChainId()) !== chain;
-    if (await switched()) return;
-    tx ??= await client.getTransaction({ hash });
+    const shown = await client.getChainId();
+    const switched = async () => (await client.getChainId()) !== shown;
+    if (!tx) {
+      const sent = await client.getTransaction({ hash });
+      if (await switched()) return;
+      tx = sent;
+      chain = shown;
+    }
+    if (shown !== chain) return;
     const { from, to, nonce, value, input } = tx;
     const used = async (blockNumber: bigint) =>
       (await client.getTransactionCount({ address: from, blockNumber })) >
@@ -121,9 +142,13 @@ function replacementFinder(client: PublicClient, hash: Hex) {
 
     let last = await client.getBlockNumber({ cacheTime: 0 });
     if (!(await used(last))) {
-      if (!(await switched())) free = last;
+      if (await switched()) return;
+      free = last;
+      onNonceUsed(false);
       return;
     }
+    if (await switched()) return;
+    onNonceUsed(true);
     let before = free ?? (last > RECENT_BLOCKS ? last - RECENT_BLOCKS : 0n);
     while (last - before > 1n) {
       const middle = (before + last) / 2n;
@@ -137,7 +162,10 @@ function replacementFinder(client: PublicClient, hash: Hex) {
     const other = block.transactions.find(
       (t) => t.nonce === nonce && t.from.toLowerCase() === from.toLowerCase(),
     );
-    if (!other || other.hash === hash || (await switched())) return;
+    if (await switched()) return;
+    // A reorg can put the replacement in a block that was already checked
+    if (!other) free = undefined;
+    if (!other || other.hash === hash) return;
     if (
       other.to?.toLowerCase() === to?.toLowerCase() &&
       other.value === value &&
