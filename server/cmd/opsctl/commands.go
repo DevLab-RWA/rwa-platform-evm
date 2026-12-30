@@ -199,23 +199,31 @@ func runProfileCheck(o opsCtx) error {
 	return nil
 }
 
-// runProjectAcceptChanges lists every accepted difference, so the operator can compare it
-// with the changes they made
-func runProjectAcceptChanges(o opsCtx, svc *project.Service) error {
-	return o.audited("project.acceptChanges", "project", nil, func() error {
-		p, changes, err := svc.AcceptChanges(o.ctx, o.repos.AssetProfiles)
+// runProjectAcceptChanges lists every difference from the deployment, so the operator can
+// compare it with the changes they know of, and accepts them with yes
+func runProjectAcceptChanges(o opsCtx, svc *project.Service, yes bool) error {
+	run := func() error {
+		p, changes, err := svc.AcceptChanges(o.ctx, o.repos.AssetProfiles, yes)
 		if err != nil {
 			return err
 		}
 		if p.Status != models.ProjectStatusActive {
 			return fmt.Errorf("project %s stays %s: %s", p.ProjectID, p.Status, p.VerificationNote)
 		}
-		fmt.Fprintf(o.out, "project %s is Active; %d difference(s) from the deployment accepted\n", p.ProjectID, len(changes))
+		if yes {
+			fmt.Fprintf(o.out, "project %s is Active; %d difference(s) from the deployment accepted\n", p.ProjectID, len(changes))
+		} else {
+			fmt.Fprintf(o.out, "%d difference(s) from the deployment, nothing changed yet; add --yes to accept them\n", len(changes))
+		}
 		for _, c := range changes {
 			fmt.Fprintf(o.out, "  - %s\n", c)
 		}
 		return nil
-	})
+	}
+	if !yes {
+		return run()
+	}
+	return o.audited("project.acceptChanges", "project", nil, run)
 }
 
 // checkedProfile returns the profile bound to the project record, the one record creation

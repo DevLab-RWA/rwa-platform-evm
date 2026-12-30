@@ -28,6 +28,7 @@ import (
 
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/config"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/mongodb"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/indexer"
 
@@ -59,21 +60,11 @@ func main() {
 	db := client.Database(cfg.MongoDB)
 	repos := mongodb.New(db)
 
-	// Delete child events at the token, compliance, supply controller, Vault, escrow and
-	// strategy addresses stored in Project.Addresses; retain factory events
 	p, err := repos.Projects.Get(connectCtx)
 	if err != nil {
 		log.Fatalf("reindex: loading project record (contract addresses come from the database, not config): %v", err)
 	}
-	addresses := map[string]string{
-		"token":             p.Addresses.Token,
-		"compliance":        p.Addresses.Compliance,
-		"supplyController":  p.Addresses.SupplyController,
-		"vault":             p.Addresses.Vault,
-		"redemptionEscrow":  p.Addresses.RedemptionEscrow,
-		"strategy":          p.Addresses.Strategy,
-		"incomeDistributor": p.Addresses.IncomeDistributor,
-	}
+	addresses := rescanned(p)
 
 	fmt.Println("=== reindex rehearsal ===")
 	fmt.Printf("chainId=%d mongoDb=%s\n", cfg.ChainID, cfg.MongoDB)
@@ -103,10 +94,17 @@ func main() {
 	before := snapshotCounts(ctx, db)
 	fmt.Printf("\nbefore: %+v\n", before)
 
-	// First, so that an interrupted run still leads to a full rescan
-	if _, err := db.Collection("indexer_checkpoints").DeleteMany(ctx, bson.M{"chainId": cfg.ChainID, "address": indexer.CheckpointAddress}); err != nil {
-		log.Fatalf("reindex: resetting indexer checkpoint: %v", err)
+	// Discard block-hash history alongside the checkpoint for the rescan
+	resetCheckpoint := func() {
+		if _, err := db.Collection("indexer_checkpoints").DeleteMany(ctx, bson.M{"chainId": cfg.ChainID, "address": indexer.CheckpointAddress}); err != nil {
+			log.Fatalf("reindex: resetting indexer checkpoint: %v", err)
+		}
+		if _, err := db.Collection("indexer_block_hashes").DeleteMany(ctx, bson.M{"chainId": cfg.ChainID}); err != nil {
+			log.Fatalf("reindex: resetting indexer block hash history: %v", err)
+		}
 	}
+	// First, so that an interrupted run still leads to a full rescan
+	resetCheckpoint()
 	for role, addr := range addresses {
 		if addr == "" {
 			continue
@@ -116,10 +114,6 @@ func main() {
 			log.Fatalf("reindex: dropping chain_events for %s (%s): %v", role, addr, err)
 		}
 		fmt.Printf("dropped %d chain_events for %s (%s)\n", n, role, addr)
-	}
-	// Discard block-hash history alongside the checkpoint for the rescan
-	if _, err := db.Collection("indexer_block_hashes").DeleteMany(ctx, bson.M{"chainId": cfg.ChainID}); err != nil {
-		log.Fatalf("reindex: resetting indexer block hash history: %v", err)
 	}
 	if err := repos.Purchases.DeleteAll(ctx); err != nil {
 		log.Fatalf("reindex: dropping purchases: %v", err)
@@ -137,8 +131,29 @@ func main() {
 		}
 	}
 
+	// Again, because a platform left running has saved a new checkpoint past the deleted events
+	resetCheckpoint()
+
 	fmt.Println("\nDone. Read models are empty. Start the platform server: it re-scans the chain from")
 	fmt.Println("the configured start block and rebuilds them.")
+}
+
+// rescanned returns the addresses whose events the platform reads again. Events of the factory
+// and of replaced strategies stay: the platform scans only the current strategy.
+func rescanned(p *models.Project) map[string]string {
+	strategy := p.Addresses.Strategy
+	if p.Security != nil && p.Security.Strategy != "" {
+		strategy = p.Security.Strategy
+	}
+	return map[string]string{
+		"token":             p.Addresses.Token,
+		"compliance":        p.Addresses.Compliance,
+		"supplyController":  p.Addresses.SupplyController,
+		"vault":             p.Addresses.Vault,
+		"redemptionEscrow":  p.Addresses.RedemptionEscrow,
+		"strategy":          strategy,
+		"incomeDistributor": p.Addresses.IncomeDistributor,
+	}
 }
 
 // snapshotCounts reads current collection counts, using -1 on errors; the external

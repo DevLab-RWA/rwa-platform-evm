@@ -19,7 +19,7 @@
 //	opsctl --config <path> ipfs retry --id=<id> --file=<path>
 //	opsctl --config <path> ipfs restore-local --id=<id>
 //	opsctl --config <path> profile check
-//	opsctl --config <path> project accept-changes
+//	opsctl --config <path> project accept-changes [--yes]
 package main
 
 import (
@@ -368,6 +368,11 @@ func dispatch(o opsCtx, cfg config.Config, group, action string, args []string) 
 		return runProfileCheck(o)
 
 	case "project accept-changes":
+		fs := flag.NewFlagSet("project accept-changes", flag.ContinueOnError)
+		yes := fs.Bool("yes", false, "accept the listed differences; without it the command only lists them")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
 		if cfg.FactoryAddress == "" {
 			return fmt.Errorf("project accept-changes requires contract.factory_address")
 		}
@@ -380,7 +385,7 @@ func dispatch(o opsCtx, cfg config.Config, group, action string, args []string) 
 			return err
 		}
 		return runProjectAcceptChanges(o, project.New(client, common.HexToAddress(cfg.FactoryAddress), o.repos.Projects, cfg.ChainID,
-			common.HexToAddress(cfg.AdminAddress)))
+			common.HexToAddress(cfg.AdminAddress)), *yes)
 
 	default:
 		printUsage()
@@ -400,8 +405,9 @@ func printUsage() {
   ipfs retry          --id=<id> --file=<path>
   ipfs restore-local  --id=<id>
   profile check       re-validate the stored asset profile with this build (run before upgrading)
-  project accept-changes   verify a Failed deployment again and accept the prices, treasury,
-                      auditor, strategy and role holders it has now
+  project accept-changes [--yes]   verify a Failed deployment again and list the prices,
+                      treasury, auditor, strategy and role holders that changed since; --yes
+                      accepts them
 
 opsctl does not authenticate its caller. It reads the platform's --config file, so host
 access to that file is the access boundary. --actor only labels the audit trail.`)

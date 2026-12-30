@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
@@ -209,7 +210,7 @@ func (rm *ReplicationManager) IsDurablyPublished(ctx context.Context, id, expect
 	return rec.State == models.PublicationReplicated && rec.CID == expectedCID, nil
 }
 
-// IsPublished reports whether the local node holds id's content under cid, whatever the
+// IsPublished reports whether the local node has served id's content under cid, whatever the
 // state of the backups
 func (rm *ReplicationManager) IsPublished(ctx context.Context, id, cid string) (bool, error) {
 	rec, err := rm.records.Get(ctx, id)
@@ -218,7 +219,12 @@ func (rm *ReplicationManager) IsPublished(ctx context.Context, id, cid string) (
 	} else if err != nil {
 		return false, err
 	}
-	return rec.State != models.PublicationCreated && rec.CID == cid, nil
+	if rec.State == models.PublicationCreated || rec.CID != cid {
+		return false, nil
+	}
+	return slices.ContainsFunc(rec.Destinations, func(d models.DestinationStatus) bool {
+		return d.Name == LocalDestinationName && !d.LastVerifiedAt.IsZero()
+	}), nil
 }
 
 // Status returns id's PublicationRecord

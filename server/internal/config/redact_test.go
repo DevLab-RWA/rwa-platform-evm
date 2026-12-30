@@ -13,6 +13,8 @@ func TestRedactLogs(t *testing.T) {
 		{"rpc key in a client error", "https://user:pw@rpc.example/v3/" + key, `Post "https://user:***@rpc.example/v3/` + key + `": EOF`, `Post "https://user:***@rpc.example/v3/[hidden]": EOF`},
 		{"rpc key in the query", "https://rpc.example/?apikey=" + key, "key " + key, "key [hidden]"},
 		{"mongo password", "mongodb://app:s3cret@db1:27017,db2:27017/rwa", "connected to mongodb://app:s3cret@db1:27017,db2:27017/rwa", "connected to mongodb://db1:27017,db2:27017"},
+		{"escaped password", "mongodb://app:s3%40cret@db1/rwa", "auth s3@cret, s3%40cret", "auth [hidden], [hidden]"},
+		{"rpc key as the user", "https://" + key + "@rpc.example", "user " + key, "user [hidden]"},
 		{"nothing to hide", "http://127.0.0.1:8545", "connected to http://127.0.0.1:8545", "connected to http://127.0.0.1:8545"},
 		{"no address", "", "started", "started"},
 	} {

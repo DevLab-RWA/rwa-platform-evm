@@ -24,7 +24,12 @@ type WebhookReconciler struct {
 	status *StatusService
 	guard  *Guard
 	alert  AlertFunc
+	settle time.Duration // see reopen
 }
+
+// reopenDelay is how long a lost transaction can still turn up: a lagging node or a reorg
+// hides it for a few blocks
+const reopenDelay = 2 * time.Minute
 
 // SetGuard installs approval checks and an optional refusal alert. Cap/list refusals mark events
 // Failed; read errors remain retryable.
@@ -35,7 +40,7 @@ func (r *WebhookReconciler) SetGuard(g *Guard, alert AlertFunc) {
 // NewWebhookReconciler accepts nil status, leaving Accepted events unsubmitted; see
 // submit
 func NewWebhookReconciler(events repository.KYCEventRepository, txs repository.TransactionRepository, status *StatusService) *WebhookReconciler {
-	return &WebhookReconciler{events: events, txs: txs, status: status}
+	return &WebhookReconciler{events: events, txs: txs, status: status, settle: reopenDelay}
 }
 
 // Reconcile advances Claiming/Accepted/Applying events, then reopens reorged Applied
@@ -198,7 +203,11 @@ func (r *WebhookReconciler) checkSubmitted(ctx context.Context, e *models.KYCEve
 // the other states through StatusService's AllowReorgRetry. A replacement has no key of
 // its own and leaves the original's key used up, so TxID stays set and submit derives a
 // new key from it. If the original is live after all, the event follows it instead.
+// Except after TxFailed, which is final, it waits for settle so as not to send twice.
 func (r *WebhookReconciler) reopen(ctx context.Context, e *models.KYCEvent, tx *models.Transaction) error {
+	if tx.Status != models.TxFailed && time.Since(tx.UpdatedAt) < r.settle {
+		return nil
+	}
 	if tx.Replaces == "" {
 		e.TxID = ""
 	} else {

@@ -325,15 +325,16 @@ func (s *Service) demoteOrphaned(ctx context.Context, p *models.Project) (err er
 // Failed checks persist Failed with a reason. RPC, decoding or storage failures may
 // return Go errors; malformed deploy calldata instead records a failed check.
 func (s *Service) VerifyDeployment(ctx context.Context, txHash common.Hash, profile *models.AssetProfile) (*models.Project, error) {
-	p, _, err := s.verifyDeployment(ctx, txHash, profile, false)
+	p, _, err := s.verifyDeployment(ctx, txHash, profile, false, true)
 	return p, err
 }
 
 // AcceptChanges verifies the Failed project's deployment again, taking the values its role
 // holders can change (see readChangeable) from the chain instead of the deploy calldata. It
-// returns those that differ. An operator runs it after checking them, for example when a
-// long-running project is adopted into an empty database.
-func (s *Service) AcceptChanges(ctx context.Context, profiles repository.AssetProfileRepository) (*models.Project, []string, error) {
+// returns those that differ and, with apply, stores the project as Active. An operator
+// applies them after checking the list, for example when a long-running project is adopted
+// into an empty database.
+func (s *Service) AcceptChanges(ctx context.Context, profiles repository.AssetProfileRepository, apply bool) (*models.Project, []string, error) {
 	current, err := s.repo.Get(ctx)
 	if err != nil {
 		return nil, nil, fmt.Errorf("project: load the project: %w", err)
@@ -345,10 +346,10 @@ func (s *Service) AcceptChanges(ctx context.Context, profiles repository.AssetPr
 	if err != nil {
 		return nil, nil, fmt.Errorf("project: load asset profile %s: %w", current.ProjectID, err)
 	}
-	return s.verifyDeployment(ctx, common.HexToHash(current.DeployTxHash), profile, true)
+	return s.verifyDeployment(ctx, common.HexToHash(current.DeployTxHash), profile, true, apply)
 }
 
-func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, profile *models.AssetProfile, acceptChanges bool) (_ *models.Project, changes []string, _ error) {
+func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, profile *models.AssetProfile, acceptChanges, apply bool) (_ *models.Project, changes []string, _ error) {
 	receipt, err := s.client.TransactionReceipt(ctx, txHash)
 	if err != nil {
 		return nil, nil, fmt.Errorf("project: fetch deploy receipt: %w", err)
@@ -369,9 +370,18 @@ func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, prof
 	if existing, gerr := s.repo.Get(ctx); gerr == nil && !existing.CreatedAt.IsZero() {
 		p.CreatedAt = existing.CreatedAt
 	}
+	fail := func(reason string) (*models.Project, []string, error) {
+		// An operator can accept the changes while this pass runs
+		if now, err := s.repo.Get(ctx); err == nil && now.Status == models.ProjectStatusActive &&
+			strings.EqualFold(now.DeployTxHash, p.DeployTxHash) && strings.EqualFold(now.Addresses.Token, p.Addresses.Token) {
+			return now, nil, nil
+		}
+		failed, err := s.markVerificationFailed(ctx, p, reason)
+		return failed, nil, err
+	}
 
 	if receipt.Status != types.ReceiptStatusSuccessful {
-		return s.failVerification(ctx, p, "deploy transaction reverted")
+		return fail("deploy transaction reverted")
 	}
 
 	deployed, err := s.deployedEvent(receipt)
@@ -379,7 +389,7 @@ func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, prof
 		return nil, nil, err
 	}
 	if deployed == nil {
-		return s.failVerification(ctx, p, "deploy transaction receipt has no ProjectDeployed log emitted by the configured factory")
+		return fail("deploy transaction receipt has no ProjectDeployed log emitted by the configured factory")
 	}
 
 	wantProjectID, err := projectIDToBytes32(profile.ProjectID)
@@ -391,10 +401,10 @@ func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, prof
 		return nil, nil, err
 	}
 	if deployed.ProjectID != common.Hash(wantProjectID) || deployed.ProfileDigest != common.Hash(wantProfileDigest) {
-		return s.failVerification(ctx, p, "ProjectDeployed event projectId/profileDigest does not match the stored asset profile")
+		return fail("ProjectDeployed event projectId/profileDigest does not match the stored asset profile")
 	}
 	if !SupportedFactoryVersions[deployed.Version] {
-		return s.failVerification(ctx, p, fmt.Sprintf("factory reported unsupported version %q", deployed.Version))
+		return fail(fmt.Sprintf("factory reported unsupported version %q", deployed.Version))
 	}
 
 	// Recover configuration from signed calldata; ProjectDeployed omits roles, treasury,
@@ -405,25 +415,25 @@ func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, prof
 	}
 	cfg, err := s.factory.UnpackDeployInput(tx.Data())
 	if err != nil {
-		return s.failVerification(ctx, p, "deploy transaction calldata could not be decoded to an RWAFactory.deploy(ProjectConfig): "+err.Error())
+		return fail("deploy transaction calldata could not be decoded to an RWAFactory.deploy(ProjectConfig): " + err.Error())
 	}
 	if cfg.Version != deployed.Version || bindings.ProjectDeployedLayout(cfg.Version) != deployed.Layout {
-		return s.failVerification(ctx, p, fmt.Sprintf("deploy calldata is %s, the ProjectDeployed event uses the %s layout and reports version %q", cfg.Version, deployed.Layout, deployed.Version))
+		return fail(fmt.Sprintf("deploy calldata is %s, the ProjectDeployed event uses the %s layout and reports version %q", cfg.Version, deployed.Layout, deployed.Version))
 	}
 	// Check the signed profile identity and decimals against the stored profile
 	if cfg.ProjectID != common.Hash(wantProjectID) {
-		return s.failVerification(ctx, p, "deploy calldata projectId disagrees with the stored asset profile")
+		return fail("deploy calldata projectId disagrees with the stored asset profile")
 	}
 	if cfg.ProfileDigest != common.Hash(wantProfileDigest) {
-		return s.failVerification(ctx, p, "deploy calldata profileDigest disagrees with the stored asset profile")
+		return fail("deploy calldata profileDigest disagrees with the stored asset profile")
 	}
 	if cfg.Decimals != profile.TokenDecimals {
-		return s.failVerification(ctx, p, fmt.Sprintf("deploy calldata decimals %d disagrees with the stored asset profile's %d", cfg.Decimals, profile.TokenDecimals))
+		return fail(fmt.Sprintf("deploy calldata decimals %d disagrees with the stored asset profile's %d", cfg.Decimals, profile.TokenDecimals))
 	}
 	// Recheck authorization for direct callers: an attacker's own calldata cannot serve as
 	// a trusted allowlist
 	if reason := s.adminBindingError(tx, cfg.ProjectConfig); reason != "" {
-		return s.failVerification(ctx, p, reason)
+		return fail(reason)
 	}
 	applyConfig(p, cfg)
 
@@ -447,7 +457,7 @@ func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, prof
 		return nil, nil, fmt.Errorf("project: read factory.version(): %w", err)
 	}
 	if liveVersion != deployed.Version {
-		return s.failVerification(ctx, p, fmt.Sprintf("factory.version() = %q disagrees with the ProjectDeployed event's %q", liveVersion, deployed.Version))
+		return fail(fmt.Sprintf("factory.version() = %q disagrees with the ProjectDeployed event's %q", liveVersion, deployed.Version))
 	}
 
 	var reasons []string
@@ -512,7 +522,7 @@ func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, prof
 	}
 
 	if len(reasons) > 0 {
-		return s.failVerification(ctx, p, strings.Join(reasons, "; "))
+		return fail(strings.Join(reasons, "; "))
 	}
 
 	// Read quote-token ERC-20 decimals best effort; failure does not reject the deployment
@@ -527,6 +537,9 @@ func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, prof
 	p.Status = models.ProjectStatusActive
 	p.VerificationNote = ""
 	p.UpdatedAt = time.Now().UTC()
+	if !apply {
+		return p, changes, nil
+	}
 	if err := s.repo.Upsert(ctx, p); err != nil {
 		return nil, nil, err
 	}
@@ -583,12 +596,6 @@ func applyConfig(p *models.Project, cfg bindings.DeployCall) {
 	if cfg.RedemptionPricePerWholeToken != nil {
 		p.RedemptionPricePerWholeToken = cfg.RedemptionPricePerWholeToken.String()
 	}
-}
-
-// failVerification is markVerificationFailed with verifyDeployment's results
-func (s *Service) failVerification(ctx context.Context, p *models.Project, reason string) (*models.Project, []string, error) {
-	p, err := s.markVerificationFailed(ctx, p, reason)
-	return p, nil, err
 }
 
 // markVerificationFailed persists p as Failed with reason, returning (p, nil) if the

@@ -2,6 +2,7 @@ package config
 
 import (
 	"io"
+	"net/url"
 	"strings"
 )
 
@@ -10,8 +11,9 @@ import (
 const secretLength = 16
 
 // RedactLogs returns a writer that removes the credentials of the given addresses from
-// everything written to w: passwords, and access keys in paths and queries. Client errors
-// repeat the whole address, so hiding it in our own messages is not enough.
+// everything written to w: passwords, and access keys in the user part, paths and queries, but
+// not in host names. Client errors repeat the whole address, so hiding it in our own messages
+// is not enough.
 func RedactLogs(w io.Writer, addresses ...string) io.Writer {
 	var pairs []string
 	for _, address := range addresses {
@@ -27,8 +29,15 @@ func RedactLogs(w io.Writer, addresses ...string) io.Writer {
 		var secrets []string
 		if i := strings.LastIndex(authority, "@"); i >= 0 {
 			host = authority[i+1:]
-			if _, password, ok := strings.Cut(authority[:i], ":"); ok && password != "" {
+			user, password, _ := strings.Cut(authority[:i], ":")
+			if password == "" && len(user) >= secretLength {
+				password = user
+			}
+			if password != "" {
 				secrets = append(secrets, password)
+			}
+			if plain, err := url.PathUnescape(password); err == nil && plain != password {
+				secrets = append(secrets, plain)
 			}
 		}
 		for _, part := range strings.FieldsFunc(path, func(r rune) bool { return strings.ContainsRune("/?&=", r) }) {

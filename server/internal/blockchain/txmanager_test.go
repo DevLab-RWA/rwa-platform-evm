@@ -1449,3 +1449,129 @@ func TestTxManagerRefreshStatusesContinuesAfterError(t *testing.T) {
 		t.Errorf("status = %s, want %s despite the damaged record", got.Status, models.TxConfirmed)
 	}
 }
+
+// replacedPair submits a transaction and raises its fee once
+func replacedPair(t *testing.T) (client *FakeClient, txRepo *memory.TransactionRepository, mgr TxManager, from common.Address, original, replacement *models.Transaction) {
+	t.Helper()
+	ctx := context.Background()
+	priv, _ := crypto.GenerateKey()
+	client, txRepo = NewFakeClient(), memory.NewTransactionRepository()
+	mgr = NewTxManager(client, txRepo, big.NewInt(31337), FeeModeLegacy)
+	original, err := mgr.Submit(ctx, SubmitRequest{IdempotencyKey: "k", PrivateKey: priv, To: common.HexToAddress("0xdead"), AllowReorgRetry: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replacement, err = mgr.Replace(ctx, original.ID, NewStaticKeySigner(priv), 20); err != nil {
+		t.Fatal(err)
+	}
+	return client, txRepo, mgr, crypto.PubkeyToAddress(priv.PublicKey), original, replacement
+}
+
+func requireStatuses(t *testing.T, txRepo *memory.TransactionRepository, step string, want map[string]models.TxStatus) {
+	t.Helper()
+	for id, status := range want {
+		tx, err := txRepo.Get(context.Background(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tx.Status != status {
+			t.Errorf("%s: transaction %s is %s, want %s", step, tx.TxHash, tx.Status, status)
+		}
+	}
+}
+
+// Until the original is confirmed, a reorg can put its replacement in the block instead
+func TestTxManagerFollowsReorgFromOriginalToReplacement(t *testing.T) {
+	ctx := context.Background()
+	client, txRepo, mgr, from, original, replacement := replacedPair(t)
+	client.SetMinedNonce(from, original.Nonce+1)
+	client.BlockNum = 100
+	mined := &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(100)}
+	client.SetReceipt(common.HexToHash(original.TxHash), mined)
+	for range 2 {
+		if err := mgr.RefreshStatuses(ctx, 12); err != nil {
+			t.Fatal(err)
+		}
+		if err := mgr.(*txManager).reconcileReplacements(ctx); err != nil {
+			t.Fatal(err)
+		}
+		requireStatuses(t, txRepo, "original mined", map[string]models.TxStatus{original.ID: models.TxMined, replacement.ID: models.TxPending})
+	}
+
+	client.RemoveReceipt(common.HexToHash(original.TxHash))
+	client.SetReceipt(common.HexToHash(replacement.TxHash), mined)
+	client.BlockNum = 200
+	for range 2 {
+		if err := mgr.RefreshStatuses(ctx, 12); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireStatuses(t, txRepo, "after the reorg", map[string]models.TxStatus{original.ID: models.TxReplaced, replacement.ID: models.TxConfirmed})
+}
+
+// The other way round: the replacement was seen in a block, the reorg leaves the original
+func TestTxManagerFollowsReorgFromReplacementToOriginal(t *testing.T) {
+	ctx := context.Background()
+	client, txRepo, mgr, from, original, replacement := replacedPair(t)
+	client.SetMinedNonce(from, original.Nonce+1)
+	client.BlockNum = 100
+	mined := &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(100)}
+	client.SetReceipt(common.HexToHash(replacement.TxHash), mined)
+	if err := mgr.RefreshStatuses(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	client.RemoveReceipt(common.HexToHash(replacement.TxHash))
+	client.SetReceipt(common.HexToHash(original.TxHash), mined)
+	client.BlockNum = 200
+	for range 2 {
+		if err := mgr.RefreshStatuses(ctx, 12); err != nil {
+			t.Fatal(err)
+		}
+	}
+	requireStatuses(t, txRepo, "after the reorg", map[string]models.TxStatus{original.ID: models.TxConfirmed, replacement.ID: models.TxFailed})
+}
+
+// A node that lags with receipts must not hide a mined original for good
+func TestTxManagerFindsOriginalAfterLaggingReceipts(t *testing.T) {
+	ctx := context.Background()
+	client, txRepo, mgr, from, original, replacement := replacedPair(t)
+	client.SetMinedNonce(from, original.Nonce+1)
+	if err := mgr.RefreshStatuses(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	requireStatuses(t, txRepo, "receipts lag", map[string]models.TxStatus{replacement.ID: models.TxNonceConsumedExternally})
+
+	client.SetReceipt(common.HexToHash(original.TxHash), &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(100)})
+	client.BlockNum = 200
+	if err := mgr.RefreshStatuses(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	requireStatuses(t, txRepo, "receipts visible", map[string]models.TxStatus{original.ID: models.TxConfirmed, replacement.ID: models.TxFailed})
+}
+
+// blockBetweenReads makes the block with tx arrive after the first receipt lookup
+type blockBetweenReads struct {
+	*FakeClient
+	tx common.Hash
+}
+
+func (c *blockBetweenReads) NonceAt(ctx context.Context, account common.Address, number *big.Int) (uint64, error) {
+	c.SetReceipt(c.tx, &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(100)})
+	c.SetMinedNonce(account, 1)
+	return c.FakeClient.NonceAt(ctx, account, number)
+}
+
+func TestTxManagerBlockBetweenReceiptAndNonce(t *testing.T) {
+	ctx := context.Background()
+	priv, _ := crypto.GenerateKey()
+	client, txRepo := &blockBetweenReads{FakeClient: NewFakeClient()}, memory.NewTransactionRepository()
+	tx, err := NewTxManager(client.FakeClient, txRepo, big.NewInt(31337), FeeModeLegacy).Submit(ctx, SubmitRequest{IdempotencyKey: "k", PrivateKey: priv, To: common.HexToAddress("0xdead")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.tx, client.BlockNum = common.HexToHash(tx.TxHash), 100
+	if err := NewTxManager(client, txRepo, big.NewInt(31337), FeeModeLegacy).RefreshStatuses(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	requireStatuses(t, txRepo, "one refresh", map[string]models.TxStatus{tx.ID: models.TxMined})
+}

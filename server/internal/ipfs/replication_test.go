@@ -545,6 +545,12 @@ func TestIsPublishedNeedsOnlyTheLocalNode(t *testing.T) {
 			if got, err := rm.IsPublished(ctx, "rec", cid); err != nil || got != tc.want {
 				t.Errorf("after Publish: %v, %v, want %v", got, err, tc.want)
 			}
+			if err := rm.Verify(ctx, "rec"); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := rm.IsPublished(ctx, "rec", cid); err != nil || got != tc.want {
+				t.Errorf("after Verify: %v, %v, want %v", got, err, tc.want)
+			}
 			if got, err := rm.IsPublished(ctx, "rec", "another-cid"); err != nil || got {
 				t.Errorf("another CID: %v, %v, want false", got, err)
 			}

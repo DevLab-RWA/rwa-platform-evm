@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
@@ -1247,6 +1249,20 @@ func TestReconcileDeploymentFollowsMovedAddresses(t *testing.T) {
 	}
 }
 
+// hookClient runs hook once, in the middle of a verification
+type hookClient struct {
+	blockchain.Client
+	hook func()
+}
+
+func (c *hookClient) TransactionByHash(ctx context.Context, hash common.Hash) (*types.Transaction, bool, error) {
+	if hook := c.hook; hook != nil {
+		c.hook = nil
+		hook()
+	}
+	return c.Client.TransactionByHash(ctx, hash)
+}
+
 func TestAcceptChanges(t *testing.T) {
 	ctx := context.Background()
 	fail := func(t *testing.T, f *verifyFixture) {
@@ -1269,12 +1285,23 @@ func TestAcceptChanges(t *testing.T) {
 		stubRoleHolders(t, f.client, common.HexToAddress("0xB002"), bindings.ComplianceRole, operator)
 		fail(t, f)
 
-		p, changes, err := f.svc.AcceptChanges(ctx, f.profileRepo)
+		_, listed, err := f.svc.AcceptChanges(ctx, f.profileRepo, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusFailed {
+			t.Fatalf("status after listing = %s, want still Failed", p.Status)
+		}
+
+		p, changes, err := f.svc.AcceptChanges(ctx, f.profileRepo, true)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if p.Status != models.ProjectStatusActive {
 			t.Fatalf("status = %s (%s), want Active", p.Status, p.VerificationNote)
+		}
+		if !slices.Equal(listed, changes) {
+			t.Errorf("listed %v, accepted %v", listed, changes)
 		}
 		list := strings.Join(changes, "\n")
 		for _, want := range []string{"purchasePricePerWholeToken = 123456789", treasury.Hex(), auditor.Hex(), operator.Hex(), "missing required roles"} {
@@ -1296,12 +1323,32 @@ func TestAcceptChanges(t *testing.T) {
 		}
 	})
 
+	t.Run("survives a platform pass that runs meanwhile", func(t *testing.T) {
+		f := newVerifyFixture(t)
+		f.setPurchasePrice(t, 123456789)
+		fail(t, f)
+		chainEvents := memory.NewChainEventRepository()
+		f.seedDeployEvent(t, chainEvents)
+		client := &hookClient{Client: f.client, hook: func() {
+			if _, _, err := f.svc.AcceptChanges(ctx, f.profileRepo, true); err != nil {
+				t.Error(err)
+			}
+		}}
+		platform := New(client, f.factoryAddr, f.projectRepo, 31337, f.svc.adminAddress)
+		if err := platform.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+			t.Fatal(err)
+		}
+		if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusActive {
+			t.Errorf("status = %s (%s), want Active", p.Status, p.VerificationNote)
+		}
+	})
+
 	t.Run("refuses wiring that nobody can change", func(t *testing.T) {
 		f := newVerifyFixture(t)
 		f.setPurchasePrice(t, 123456789)
 		f.setView(t, bindings.NewVault().ABI, "quoteToken", common.HexToAddress("0xBAD"))
 		fail(t, f)
-		p, _, err := f.svc.AcceptChanges(ctx, f.profileRepo)
+		p, _, err := f.svc.AcceptChanges(ctx, f.profileRepo, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1313,7 +1360,7 @@ func TestAcceptChanges(t *testing.T) {
 		if _, err := f.svc.VerifyDeployment(ctx, f.txHash, f.profile); err != nil {
 			t.Fatal(err)
 		}
-		if _, _, err := f.svc.AcceptChanges(ctx, f.profileRepo); err == nil {
+		if _, _, err := f.svc.AcceptChanges(ctx, f.profileRepo, true); err == nil {
 			t.Error("AcceptChanges succeeded on an Active project")
 		}
 	})

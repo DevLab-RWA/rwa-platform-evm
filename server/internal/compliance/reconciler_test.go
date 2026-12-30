@@ -41,10 +41,12 @@ func newReconcilerFixture(t *testing.T) *reconcilerFixture {
 	}
 	signer := blockchain.NewStaticKeySigner(priv)
 	status := NewStatusService(txs, common.HexToAddress("0x00000000000000000000000000000000C0A1"), signer)
+	r := NewWebhookReconciler(events, txRepo, status)
+	r.settle = 0 // see TestReconcilerWaitsBeforeSendingAgain
 	return &reconcilerFixture{
 		signer: signer,
 		from:   crypto.PubkeyToAddress(priv.PublicKey),
-		r:      NewWebhookReconciler(events, txRepo, status),
+		r:      r,
 		events: events,
 		txRepo: txRepo,
 		client: client,
@@ -530,6 +532,48 @@ func TestReconcilerRetriesAfterNonceConsumedExternally(t *testing.T) {
 			}
 			if got := f.get(t, "evt"); got.ApplyStatus != models.KYCApplyApplied {
 				t.Errorf("event is %s, want applied after the retry was mined", got.ApplyStatus)
+			}
+		})
+	}
+}
+
+// A lagging node hides a mined transaction for a while: the decision must not be sent twice
+func TestReconcilerWaitsBeforeSendingAgain(t *testing.T) {
+	ctx := context.Background()
+	for _, status := range []models.TxStatus{models.TxReorged, models.TxNonceConsumedExternally} {
+		t.Run(string(status), func(t *testing.T) {
+			f := newReconcilerFixture(t)
+			f.r.settle = reopenDelay
+			f.seedAccepted(t, "evt", "0x00000000000000000000000000000000000000D3", "p", "evt", "Allowed", time.Now().UTC())
+			lose := func(ago time.Duration) {
+				t.Helper()
+				tx, err := f.txRepo.Get(ctx, f.get(t, "evt").TxID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tx.Status, tx.UpdatedAt = status, time.Now().Add(-ago)
+				if err := f.txRepo.Update(ctx, tx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			reconcile := func() {
+				t.Helper()
+				for range 3 {
+					if err := f.r.Reconcile(ctx); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			reconcile()
+			lose(reopenDelay - 10*time.Second)
+			reconcile()
+			if got := f.get(t, "evt"); got.ApplyStatus != models.KYCApplyApplying || len(f.client.SentTxs) != 1 {
+				t.Fatalf("before the delay: event is %s, sent %d transactions, want Applying and 1", got.ApplyStatus, len(f.client.SentTxs))
+			}
+			lose(reopenDelay)
+			reconcile()
+			if len(f.client.SentTxs) != 2 {
+				t.Fatalf("after the delay: sent %d transactions, want 2", len(f.client.SentTxs))
 			}
 		})
 	}

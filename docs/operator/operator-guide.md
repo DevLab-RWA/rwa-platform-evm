@@ -183,9 +183,9 @@ a rescue function. Recovery requires the quote-token issuer to lift the restrict
    Passing verification sets the project to `Active`. A failed check records `Failed` with a
    reason; the Security screen shows the results, including `bytecodeVerified` and `roles`.
    A project adopted into an empty database after months of use fails when prices, the treasury,
-   the auditor, the strategy or role holders have changed since the deployment. Compare each
-   difference with the changes you made, then run
-   `opsctl --config <path> project accept-changes`. It lists the accepted differences and still
+   the auditor, the strategy or role holders have changed since the deployment. Run
+   `opsctl --config <path> project accept-changes`: it lists the differences and changes
+   nothing. Compare each with the changes you made, then run it again with `--yes`. It still
    refuses contracts whose fixed wiring does not match.
    Production requires `security.admin_address`. In development, an empty value skips both
    admin-binding checks and allows matching-profile deployments from any sender, with a log
@@ -769,8 +769,10 @@ operator review before the signer can submit again. Exceeding `maxReplacementAtt
 (default 10) produces `needs_intervention` and blocks further submissions from that signer.
 The block ends when that nonce is used: either the transaction is mined after all, or you send
 any transaction with the same key and nonce and a higher fee from another wallet. The next
-refresh notices it, and the compliance status write is sent again with a new nonce. Configure
-signing-key coordination as described in §7a.
+refresh notices it, and after two minutes the platform sends a KYC decision again with a new
+nonce. A status set in the console or through the API is not sent again: check the wallet's
+status on the Compliance screen and, if it did not change, set it again (through the API with a
+new `Idempotency-Key`). Configure signing-key coordination as described in §7a.
 
 ## 6a. Hot-key provider (KeyProvider)
 

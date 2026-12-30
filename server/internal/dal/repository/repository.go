@@ -130,6 +130,8 @@ type KYCEventRepository interface {
 	// CurrentClaimEventKey returns the address's claim key or ErrNotFound. The reconciler
 	// compares it to detect superseded decisions before relay.
 	CurrentClaimEventKey(ctx context.Context, address string) (string, error)
+	// CurrentClaimTime returns the occurredAt of the address's claim or ErrNotFound
+	CurrentClaimTime(ctx context.Context, address string) (time.Time, error)
 }
 
 // ComplianceOperationRepository persists submitted compliance status transactions

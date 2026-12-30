@@ -97,3 +97,11 @@ func (r *kycEventRepo) CurrentClaimEventKey(ctx context.Context, address string)
 	}
 	return claim.EventKey, nil
 }
+
+func (r *kycEventRepo) CurrentClaimTime(ctx context.Context, address string) (time.Time, error) {
+	claim, err := getByID[kycClaim](ctx, r.claims, address)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return claim.OccurredAt, nil
+}

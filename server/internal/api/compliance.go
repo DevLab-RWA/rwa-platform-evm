@@ -384,8 +384,13 @@ func (app *App) kycWebhook(c *gin.Context) {
 	}
 
 	app.recordAudit(c.Request.Context(), "compliance", "kyc-webhook", "compliance.webhookAccepted", wp.Address, map[string]any{"status": wp.Status, "provider": wp.Provider})
-	// Alert after deduplicated acceptance only when the projected wallet is still Allowed
-	if dec.MonitoringHit != "" {
+	// Alert after deduplicated acceptance only when the projected wallet is still Allowed. A
+	// hit that arrives after a newer decision is history.
+	late, err := app.Webhooks.DecidedAfter(c.Request.Context(), address, time.Unix(dec.OccurredAt, 0))
+	if err != nil {
+		log.Printf("api: cannot tell whether a newer decision exists (wallet=%s): %v", address, err)
+	}
+	if dec.MonitoringHit != "" && !late {
 		inv, err := app.Repos.Investors.Get(c.Request.Context(), address)
 		allowed := err == nil && investorAllowed(inv, time.Now())
 		if !allowed {

@@ -701,18 +701,25 @@ func (m *txManager) refreshOne(ctx context.Context, tx *models.Transaction, curr
 
 // handleMissingReceipt handles a receipt lookup that returned NotFound
 func (m *txManager) handleMissingReceipt(ctx context.Context, tx *models.Transaction, currentBlock, confirmations uint64) error {
-	switch tx.Status {
-	case models.TxBroadcastUnknown, models.TxPending, models.TxNeedsIntervention:
-		// A mined nonce beyond this attempt, without its receipt, is treated as external
-		// nonce consumption
-		consumed, err := m.nonceConsumedExternally(ctx, tx)
-		if err != nil {
+	consumed, err := m.nonceConsumedExternally(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if consumed {
+		// The block with tx can arrive between the receipt and the nonce lookups
+		receipt, err := m.client.TransactionReceipt(ctx, common.HexToHash(tx.TxHash))
+		if err == nil {
+			return m.handleReceipt(ctx, tx, receipt, currentBlock, confirmations)
+		} else if !errors.Is(err, ethereum.NotFound) {
 			return err
 		}
+		if restored, err := m.restoreMinedOriginal(ctx, tx, currentBlock, confirmations); err != nil || restored {
+			return err
+		}
+	}
+	switch tx.Status {
+	case models.TxBroadcastUnknown, models.TxPending, models.TxNeedsIntervention:
 		if consumed {
-			if restored, err := m.restoreMinedOriginal(ctx, tx, currentBlock, confirmations); err != nil || restored {
-				return err
-			}
 			return m.markNonceConsumedExternally(ctx, tx)
 		}
 		if tx.Status == models.TxBroadcastUnknown {
@@ -731,7 +738,8 @@ func (m *txManager) handleMissingReceipt(ctx context.Context, tx *models.Transac
 
 // restoreMinedOriginal looks for a receipt of a transaction that tx replaced, directly or
 // through other replacements. The original can win the race for the nonce; it then takes
-// its status from the receipt, and the replacements become TxFailed.
+// its status from the receipt. TxFailed is final, so the replacements get it only once the
+// original is confirmed: until then a reorg can still put one of them in the block.
 func (m *txManager) restoreMinedOriginal(ctx context.Context, tx *models.Transaction, currentBlock, confirmations uint64) (bool, error) {
 	replacements := []*models.Transaction{tx}
 	for id := tx.Replaces; id != ""; {
@@ -749,10 +757,15 @@ func (m *txManager) restoreMinedOriginal(ctx context.Context, tx *models.Transac
 		} else if err != nil {
 			return false, err
 		}
-		original.Status = models.TxPending
-		original.ReplacedBy = ""
+		if original.Status == models.TxReplaced {
+			original.Status = models.TxPending
+			original.ReplacedBy = ""
+		}
 		if err := m.handleReceipt(ctx, original, receipt, currentBlock, confirmations); err != nil {
 			return false, err
+		}
+		if !isMined(original) || currentBlock < original.BlockNumber+confirmations {
+			return true, nil
 		}
 		for _, r := range replacements {
 			r.Status = models.TxFailed
@@ -765,6 +778,16 @@ func (m *txManager) restoreMinedOriginal(ctx context.Context, tx *models.Transac
 		return true, nil
 	}
 	return false, nil
+}
+
+// isMined reports whether tx was last seen in a block
+func isMined(tx *models.Transaction) bool {
+	switch tx.Status {
+	case models.TxMined, models.TxConfirmed, models.TxReverted:
+		return true
+	default:
+		return false
+	}
 }
 
 // nonceConsumedExternally checks whether tx.From's mined nonce exceeds tx.Nonce after a
@@ -893,6 +916,9 @@ func (m *txManager) reconcileReplacements(ctx context.Context) error {
 		}
 		if original.Status == models.TxReplaced {
 			continue // already linked
+		}
+		if isMined(original) && !isMined(tx) {
+			continue // the original won the nonce, see restoreMinedOriginal
 		}
 		original.Status = models.TxReplaced
 		original.ReplacedBy = tx.ID

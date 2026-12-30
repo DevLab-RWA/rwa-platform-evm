@@ -316,6 +316,33 @@ func TestBuildPackagePublishesWhatCreateCouldNot(t *testing.T) {
 	}
 }
 
+// A single node without backups has no publication records, so its failure must not hide a
+// package whose metadata was published before
+func TestBuildPackageWithoutPublicationRecords(t *testing.T) {
+	ctx := context.Background()
+	_, profile := mustProfileAndDigest(t)
+	auditorKey, _ := crypto.GenerateKey()
+	svc, records := newTestService(t, auditorKey, common.HexToAddress("0xC0DE"), common.HexToAddress("0xFADE"))
+	node := &flakyIPFS{FakeClient: ipfs.NewFakeClient()}
+	svc.ipfs = node
+	req := CreateRecordRequest{RecordID: "BAR-ONE", Asset: json.RawMessage(`{"serialNumber":"1","weightGrams":"1","purity":"999"}`), Amount: "1"}
+	if _, err := svc.CreateRecord(ctx, profile, profile.ProjectID, req); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := records.Get(ctx, "BAR-ONE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	node.down = true
+	if _, err := svc.BuildPackage(ctx, rec, profile.Digest, profile.Canonical); err != nil {
+		t.Errorf("BuildPackage with the node down: %v", err)
+	}
+	req.RecordID = "BAR-TWO"
+	if _, err := svc.CreateRecord(ctx, profile, profile.ProjectID, req); !errors.Is(err, ErrMetadataNotPublished) {
+		t.Errorf("CreateRecord with the node down: %v, want ErrMetadataNotPublished", err)
+	}
+}
+
 // After a mint the package must stay the one the auditor signed, whoever is the auditor now
 func TestBuildPackageKeepsSignedAuditor(t *testing.T) {
 	for _, status := range []models.RecordStatus{models.RecordStatusSigned, models.RecordStatusMinted} {

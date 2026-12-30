@@ -135,6 +135,16 @@ func (r *KYCEventRepository) CurrentClaimEventKey(ctx context.Context, address s
 	return cur.eventKey, nil
 }
 
+func (r *KYCEventRepository) CurrentClaimTime(ctx context.Context, address string) (time.Time, error) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	cur, ok := r.claims[address]
+	if !ok {
+		return time.Time{}, repository.ErrNotFound
+	}
+	return cur.occurredAt, nil
+}
+
 // claimIsNewer orders by occurredAt, then eventKey lexicographically, matching the
 // MongoDB comparison
 func claimIsNewer(at time.Time, key string, curAt time.Time, curKey string) bool {

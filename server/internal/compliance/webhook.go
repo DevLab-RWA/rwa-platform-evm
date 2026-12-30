@@ -260,6 +260,15 @@ func (s *WebhookService) ApprovalInFlight(ctx context.Context, address string) (
 	}), nil
 }
 
+// DecidedAfter reports whether address has a decision newer than at
+func (s *WebhookService) DecidedAfter(ctx context.Context, address string, at time.Time) (bool, error) {
+	decided, err := s.events.CurrentClaimTime(ctx, address)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && decided.After(at), err
+}
+
 // kycEventIDKey breaks occurredAt ties in ClaimLatestForAddress. Its encoding must
 // match memory and MongoDB repositories, which do not import compliance.
 func kycEventIDKey(provider, eventID string) string { return provider + "|" + eventID }

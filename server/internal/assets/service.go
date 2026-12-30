@@ -178,15 +178,18 @@ func (s *RecordService) CreateRecord(ctx context.Context, profile *Profile, proj
 // is stored by then, and BuildPackage publishes again; a burn is not.
 var ErrMetadataNotPublished = errors.New("assets: metadata could not be published to IPFS")
 
+// publicationTracker is implemented by ipfs.ReplicationManager, but not by a plain Client
+type publicationTracker interface {
+	IsPublished(ctx context.Context, id, cid string) (bool, error)
+}
+
 // publish makes sure IPFS, when configured, holds id's canonical metadata under cid. A failed
 // backup does not fail it: the replication check and opsctl handle those.
 func (s *RecordService) publish(ctx context.Context, id, cid string, canonical []byte) error {
 	if s.ipfs == nil {
 		return nil
 	}
-	tracker, tracked := s.ipfs.(interface {
-		IsPublished(ctx context.Context, id, cid string) (bool, error)
-	})
+	tracker, tracked := s.ipfs.(publicationTracker)
 	if tracked {
 		if done, err := tracker.IsPublished(ctx, id, cid); err != nil || done {
 			return err
@@ -373,7 +376,11 @@ func (s *RecordService) BuildPackage(ctx context.Context, record *models.AssetRe
 			fields.auditor, fields.vault = common.HexToAddress(stored.Auditor), common.HexToAddress(stored.Vault)
 		}
 	} else if err := s.publish(ctx, record.RecordID, record.CID, record.MetadataRaw); err != nil {
-		return nil, err
+		// Without a ReplicationManager nothing tells whether an earlier publication succeeded
+		if _, tracked := s.ipfs.(publicationTracker); tracked {
+			return nil, err
+		}
+		log.Printf("assets: %s: %v", record.RecordID, err)
 	}
 	zipBytes, packageSHA256, typedDataDigestHex, err := s.buildFromFields(record.RecordID, fields, profileRaw, record.MetadataRaw)
 	if err != nil {
