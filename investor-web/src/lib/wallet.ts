@@ -354,8 +354,7 @@ export function formatWithDecimals(raw: string, decimals: number): string {
 export async function waitForTxReceipt(hash: Hex): Promise<TransactionReceipt> {
   const provider = getInjectedProvider();
   if (!provider) throw new Error("No injected wallet found.");
-  const client = createPublicClient({ transport: custom(provider) });
-  const receipt = await waitMined(client, hash);
+  const receipt = await waitMined(provider, hash);
   if (receipt.status === "reverted") {
     throw new Error(`Transaction ${hash} was mined but reverted on-chain.`);
   }

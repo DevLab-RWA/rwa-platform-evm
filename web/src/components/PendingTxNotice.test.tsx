@@ -1,6 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { PublicClient, TransactionReceipt } from "viem";
 import { PendingTxNotice } from "./PendingTxNotice";
 import { waitMined } from "../lib/pendingTx";
 
@@ -8,16 +7,15 @@ beforeEach(() => vi.useFakeTimers());
 afterEach(() => vi.useRealTimers());
 
 it("shows a slow transaction until it is confirmed", async () => {
-  let confirm: (r: TransactionReceipt) => void = () => {};
-  const client = {
-    getTransaction: () => Promise.reject(new Error("not found")),
-    waitForTransactionReceipt: () =>
-      new Promise((resolve) => {
-        confirm = resolve;
-      }),
-  } as unknown as PublicClient;
+  let receipt: object | null = null;
+  const provider = {
+    request: ({ method }: { method: string }) =>
+      method === "eth_getTransactionReceipt"
+        ? Promise.resolve(receipt)
+        : Promise.reject(new Error("not found")),
+  };
   render(<PendingTxNotice />);
-  const wait = waitMined(client, "0xabc");
+  const wait = waitMined(provider, "0xabc");
   expect(screen.getByRole("status")).toBeEmptyDOMElement();
 
   await act(() => vi.advanceTimersByTimeAsync(61_000));
@@ -26,7 +24,8 @@ it("shows a slow transaction until it is confirmed", async () => {
   );
 
   await act(async () => {
-    confirm({ status: "success" } as TransactionReceipt);
+    receipt = { transactionHash: "0xabc", status: "0x1" };
+    await vi.advanceTimersByTimeAsync(2_000);
     await wait;
   });
   expect(screen.getByRole("status")).toBeEmptyDOMElement();
