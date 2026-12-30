@@ -45,7 +45,8 @@ chain:
   # Appends /tx/<hash>; rejects queries, fragments and credentials.
   explorer_url: ""
   # Fee caps in base-10 wei; empty means uncapped.
-  # Production requires max_fee_per_gas_wei or max_tx_total_cost_wei.
+  # Production requires max_fee_per_gas_wei or max_tx_total_cost_wei. In eip1559 mode the cap
+  # is compared with 2 x base fee + tip, so submissions stop at a base fee of about half of it.
   max_fee_per_gas_wei: ""
   max_tip_per_gas_wei: ""
   max_tx_total_cost_wei: ""

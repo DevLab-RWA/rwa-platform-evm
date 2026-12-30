@@ -14,6 +14,7 @@ import (
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/api/dto"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auth"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/compliance"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/repository"
@@ -224,6 +225,10 @@ func (app *App) setComplianceStatus(c *gin.Context) {
 	tx, err := app.Status.SetStatus(c.Request.Context(), c.GetHeader("Idempotency-Key"), common.HexToAddress(body.Address), status, body.ValidUntil)
 	if err != nil {
 		app.recordAuditResult(c.Request.Context(), intentID, "compliance", actor, "compliance.setStatus", body.Address, false, map[string]any{"error": err.Error()})
+		if errors.Is(err, blockchain.ErrIdempotencyKeyReused) {
+			fail(c, http.StatusConflict, CodeConflict, "this Idempotency-Key was already used for a different status change; send a new key")
+			return
+		}
 		failInternal(c, err)
 		return
 	}
@@ -379,9 +384,23 @@ func (app *App) kycWebhook(c *gin.Context) {
 	}
 
 	app.recordAudit(c.Request.Context(), "compliance", "kyc-webhook", "compliance.webhookAccepted", wp.Address, map[string]any{"status": wp.Status, "provider": wp.Provider})
-	// Alert after deduplicated acceptance only when the projected wallet is still Allowed
-	if dec.MonitoringHit != "" {
-		if inv, err := app.Repos.Investors.Get(c.Request.Context(), address); err == nil && investorAllowed(inv, time.Now()) {
+	// Alert after deduplicated acceptance only when the projected wallet is still Allowed. A
+	// hit that arrives after a newer decision is history.
+	late, err := app.Webhooks.DecidedAfter(c.Request.Context(), address, time.Unix(dec.OccurredAt, 0))
+	if err != nil {
+		log.Printf("api: cannot tell whether a newer decision exists (wallet=%s): %v", address, err)
+	}
+	if dec.MonitoringHit != "" && !late {
+		inv, err := app.Repos.Investors.Get(c.Request.Context(), address)
+		allowed := err == nil && investorAllowed(inv, time.Now())
+		if !allowed {
+			// An approval on its way to the chain counts too
+			if allowed, err = app.Webhooks.ApprovalInFlight(c.Request.Context(), address); err != nil {
+				log.Printf("api: cannot tell whether an approval is in flight (wallet=%s): %v", address, err)
+				allowed = true
+			}
+		}
+		if allowed {
 			detail := dec.MonitoringHit
 			if app.MonitoringBlock {
 				if berr := app.recordMonitoringBlock(c.Request.Context(), body, wp); berr != nil {

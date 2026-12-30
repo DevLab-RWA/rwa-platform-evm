@@ -481,6 +481,68 @@ func verifyImmutableConfig(ctx context.Context, client blockchain.Client, p *mod
 	return true, "", nil
 }
 
+// readChangeable returns a copy of p that expects the live treasury, auditor, minimum
+// purchase and fixed prices, the live Vault strategy, and a description of each value that
+// differs from p. Role holders can change these after deployment.
+func readChangeable(ctx context.Context, client blockchain.Client, p *models.Project) (*models.Project, common.Address, []string, error) {
+	q := *p
+	var changes []string
+	vaultABI := bindings.NewVault().ABI
+	vault := common.HexToAddress(p.Addresses.Vault)
+
+	vaultStrategy, err := viewAddress(ctx, client, vaultABI, vault, "strategy")
+	if err != nil {
+		return nil, common.Address{}, nil, fmt.Errorf("vault.strategy: %w", err)
+	}
+	if vaultStrategy != common.HexToAddress(p.Addresses.Strategy) {
+		changes = append(changes, fmt.Sprintf("vault.strategy = %s, deployed as %s", vaultStrategy.Hex(), p.Addresses.Strategy))
+	}
+	for _, c := range []struct {
+		label    string
+		abi      abi.ABI
+		contract common.Address
+		method   string
+		want     *string
+	}{
+		{"vault.treasury", vaultABI, vault, "treasury", &q.Treasury},
+		{"controller.auditor", bindings.NewSupplyController().ABI, common.HexToAddress(p.Addresses.SupplyController), "auditor", &q.Auditor},
+	} {
+		got, err := viewAddress(ctx, client, c.abi, c.contract, c.method)
+		if err != nil {
+			return nil, common.Address{}, nil, fmt.Errorf("%s: %w", c.label, err)
+		}
+		if got != common.HexToAddress(*c.want) {
+			changes = append(changes, fmt.Sprintf("%s = %s, deployed as %s", c.label, got.Hex(), *c.want))
+			*c.want = got.Hex()
+		}
+	}
+	strategyABI, strategy := bindings.NewFixedPriceStrategy().ABI, common.HexToAddress(p.Addresses.Strategy)
+	for _, c := range []struct {
+		label    string
+		abi      abi.ABI
+		contract common.Address
+		method   string
+		want     *string
+	}{
+		{"vault.minPurchaseQuote", vaultABI, vault, "minPurchaseQuote", &q.MinPurchaseQuote},
+		{"strategy.purchasePricePerWholeToken", strategyABI, strategy, "purchasePricePerWholeToken", &q.PurchasePricePerWholeToken},
+		{"strategy.redemptionPricePerWholeToken", strategyABI, strategy, "redemptionPricePerWholeToken", &q.RedemptionPricePerWholeToken},
+	} {
+		if *c.want == "" {
+			continue // the project's version or strategy has no such value
+		}
+		got, err := viewUint256(ctx, client, c.abi, c.contract, c.method)
+		if err != nil {
+			return nil, common.Address{}, nil, fmt.Errorf("%s: %w", c.label, err)
+		}
+		if got.String() != *c.want {
+			changes = append(changes, fmt.Sprintf("%s = %s, deployed as %s", c.label, got, *c.want))
+			*c.want = got.String()
+		}
+	}
+	return &q, vaultStrategy, changes, nil
+}
+
 // verifyV3Config checks the rwa-v3 additions: the income distributor's token,
 // quoteToken and vault, Vault.minPurchaseQuote and the Oracle strategy's immutables.
 // strategy is the deployed strategy, whose immutables the signed calldata describes.

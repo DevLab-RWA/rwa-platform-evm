@@ -24,7 +24,12 @@ type WebhookReconciler struct {
 	status *StatusService
 	guard  *Guard
 	alert  AlertFunc
+	settle time.Duration // see reopen
 }
+
+// reopenDelay is how long a lost transaction can still turn up: a lagging node or a reorg
+// hides it for a few blocks
+const reopenDelay = 2 * time.Minute
 
 // SetGuard installs approval checks and an optional refusal alert. Cap/list refusals mark events
 // Failed; read errors remain retryable.
@@ -35,7 +40,7 @@ func (r *WebhookReconciler) SetGuard(g *Guard, alert AlertFunc) {
 // NewWebhookReconciler accepts nil status, leaving Accepted events unsubmitted; see
 // submit
 func NewWebhookReconciler(events repository.KYCEventRepository, txs repository.TransactionRepository, status *StatusService) *WebhookReconciler {
-	return &WebhookReconciler{events: events, txs: txs, status: status}
+	return &WebhookReconciler{events: events, txs: txs, status: status, settle: reopenDelay}
 }
 
 // Reconcile advances Claiming/Accepted/Applying events, then reopens reorged Applied
@@ -58,8 +63,7 @@ func (r *WebhookReconciler) Reconcile(ctx context.Context) error {
 }
 
 // reopenReorgedApplied scans Applied events excluded by ListPending. A linked TxReorged
-// resets the event to Accepted with TxID cleared for later resubmission through the
-// supersede check.
+// resets the event to Accepted for later resubmission through the supersede check.
 func (r *WebhookReconciler) reopenReorgedApplied(ctx context.Context) error {
 	all, err := r.events.ListAppliedWithTx(ctx)
 	if err != nil {
@@ -75,9 +79,7 @@ func (r *WebhookReconciler) reopenReorgedApplied(ctx context.Context) error {
 		if tx.Status != models.TxReorged {
 			continue
 		}
-		e.ApplyStatus = models.KYCApplyAccepted
-		e.TxID = ""
-		if err := r.events.Update(ctx, e); err != nil {
+		if err := r.reopen(ctx, e, tx); err != nil {
 			errs = append(errs, fmt.Errorf("kyc event %s (%s): reopen: %w", e.ID, e.Address, err))
 		}
 	}
@@ -149,6 +151,9 @@ func (r *WebhookReconciler) submit(ctx context.Context, e *models.KYCEvent) erro
 	// Derive the key from (provider, eventId) so a crash after SetStatus but before Update
 	// recovers through TxManager's existing idempotency record
 	idemKey := "kyc-status:" + kycEventIDKey(e.Provider, e.EventID)
+	if e.TxID != "" {
+		idemKey += ":after:" + e.TxID // see reopen
+	}
 	tx, err := r.status.SetStatus(ctx, idemKey, common.HexToAddress(e.Address), statusVal, uint64(e.ValidUntil))
 	if err != nil {
 		return err // ApplyStatus stays Accepted; retried next tick
@@ -179,15 +184,43 @@ func (r *WebhookReconciler) checkSubmitted(ctx context.Context, e *models.KYCEve
 		// An on-chain revert requires operator attention; mark Failed without automatic retry
 		e.ApplyStatus = models.KYCApplyFailed
 		return r.events.Update(ctx, e)
-	case models.TxFailed, models.TxReorged:
-		// For TxFailed or TxReorged, clear TxID and return to Accepted for same-key
-		// resubmission next tick. TxManager permits TxFailed retries; StatusService's
-		// AllowReorgRetry enables TxReorged retries.
-		e.ApplyStatus = models.KYCApplyAccepted
-		e.TxID = ""
+	case models.TxReplaced:
+		if tx.ReplacedBy == "" {
+			return nil
+		}
+		e.TxID = tx.ReplacedBy
 		return r.events.Update(ctx, e)
+	case models.TxFailed, models.TxReorged, models.TxNonceConsumedExternally:
+		return r.reopen(ctx, e, tx)
 	default:
 		// Other transaction states leave the event Applying
 		return nil
 	}
+}
+
+// reopen returns an event whose transaction did not go through to Accepted, for
+// resubmission on the next tick. TxManager retries the original's key: TxFailed always,
+// the other states through StatusService's AllowReorgRetry. A replacement has no key of
+// its own and leaves the original's key used up, so TxID stays set and submit derives a
+// new key from it. If the original is live after all, the event follows it instead.
+// Except after TxFailed, which is final, it waits for settle so as not to send twice.
+func (r *WebhookReconciler) reopen(ctx context.Context, e *models.KYCEvent, tx *models.Transaction) error {
+	if tx.Status != models.TxFailed && time.Since(tx.UpdatedAt) < r.settle {
+		return nil
+	}
+	if tx.Replaces == "" {
+		e.TxID = ""
+	} else {
+		original, err := r.txs.Get(ctx, tx.Replaces)
+		if err != nil {
+			return err
+		}
+		if original.Status != models.TxReplaced {
+			e.TxID = original.ID
+			e.ApplyStatus = models.KYCApplyApplying
+			return r.events.Update(ctx, e)
+		}
+	}
+	e.ApplyStatus = models.KYCApplyAccepted
+	return r.events.Update(ctx, e)
 }

@@ -19,6 +19,7 @@
 //	opsctl --config <path> ipfs retry --id=<id> --file=<path>
 //	opsctl --config <path> ipfs restore-local --id=<id>
 //	opsctl --config <path> profile check
+//	opsctl --config <path> project accept-changes [--yes]
 package main
 
 import (
@@ -29,6 +30,8 @@ import (
 	"os/user"
 	"strings"
 	"time"
+
+	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditlog"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
@@ -41,6 +44,7 @@ import (
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/indexer"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/ipfs"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/keys"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/project"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/serverwiring"
 )
 
@@ -148,7 +152,9 @@ func projectAddresses(o opsCtx) (models.Addresses, error) {
 // failures without resolving entries; see StrictDecoder for dispatch rules.
 func buildIndexer(cfg config.Config, addrs models.Addresses, repos *repository.Repositories, source indexer.ChainSource) *indexer.Indexer {
 	return indexer.New(source, repos.IndexerCheckpoints, repos.ChainEvents, cfg.ChainID, serverwiring.IndexerAddresses(addrs, cfg.FactoryAddress), cfg.StartBlock, serverwiring.StrictDecoder(addrs, cfg.FactoryAddress),
-		indexer.WithDeadLetterQueue(repos.IndexerDeadLetters))
+		indexer.WithDeadLetterQueue(repos.IndexerDeadLetters),
+		indexer.WithBlockHashRepository(repos.IndexerBlockHashes),
+		indexer.WithChunkCommitter(repos.IndexerChunks))
 }
 
 // buildReplicationManager configures local IPFS and backups as platform does, but
@@ -361,6 +367,26 @@ func dispatch(o opsCtx, cfg config.Config, group, action string, args []string) 
 	case "profile check":
 		return runProfileCheck(o)
 
+	case "project accept-changes":
+		fs := flag.NewFlagSet("project accept-changes", flag.ContinueOnError)
+		yes := fs.Bool("yes", false, "accept the listed differences; without it the command only lists them")
+		if err := fs.Parse(args); err != nil {
+			return err
+		}
+		if cfg.FactoryAddress == "" {
+			return fmt.Errorf("project accept-changes requires contract.factory_address")
+		}
+		client, err := dialChain(o.ctx, cfg)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		if err := refuseIfIndexerUnsafe(o, cfg, false); err != nil {
+			return err
+		}
+		return runProjectAcceptChanges(o, project.New(client, common.HexToAddress(cfg.FactoryAddress), o.repos.Projects, cfg.ChainID,
+			common.HexToAddress(cfg.AdminAddress)), *yes)
+
 	default:
 		printUsage()
 		return fmt.Errorf("unknown command %q", strings.TrimSpace(group+" "+action))
@@ -379,6 +405,9 @@ func printUsage() {
   ipfs retry          --id=<id> --file=<path>
   ipfs restore-local  --id=<id>
   profile check       re-validate the stored asset profile with this build (run before upgrading)
+  project accept-changes [--yes]   verify a Failed deployment again and list the prices,
+                      treasury, auditor, strategy and role holders that changed since; --yes
+                      accepts them
 
 opsctl does not authenticate its caller. It reads the platform's --config file, so host
 access to that file is the access boundary. --actor only labels the audit trail.`)

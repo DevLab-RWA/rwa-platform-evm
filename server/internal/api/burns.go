@@ -41,6 +41,8 @@ func burnErrorStatus(c *gin.Context, err error) {
 	case errors.Is(err, assets.ErrBurnRecordNotMinted), errors.Is(err, assets.ErrBurnExceedsRemaining),
 		errors.Is(err, assets.ErrBurnAlreadyBurned), errors.Is(err, assets.ErrBurnConcurrentUpdate):
 		failErr(c, http.StatusConflict, CodeConflict, err)
+	case errors.Is(err, assets.ErrMetadataNotPublished):
+		failNotPublished(c, err, "the burn was not created: its metadata could not be published to IPFS")
 	case errors.Is(err, assets.ErrBurnInvalid):
 		failErr(c, http.StatusBadRequest, CodeBadRequest, err)
 	default:

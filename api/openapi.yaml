@@ -235,6 +235,7 @@ paths:
         tracked transaction. Guard refusals return 409 without submitting: holder_cap_reached for a new
         wallet over compliance.max_allowed_wallets, or sanctioned_address for any listed wallet, including
         renewals. Counted-wallet renewals bypass the cap; Blocked submissions bypass both guards.
+        An Idempotency-Key that already belongs to a different status change returns 409 conflict.
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: true
@@ -303,20 +304,29 @@ paths:
     post:
       tags: [assets]
       operationId: createRecord
+      description: >
+        Stores the record, then publishes its metadata to IPFS. 503 ipfs_unavailable means that the record
+        is stored but not published: do not create it again, downloading its package publishes it.
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/CreateRecordRequest" } } }
       responses:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/AssetRecord" } } } }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/assets/records/{recordId}/package:
     get:
       tags: [assets]
       operationId: downloadPackage
+      description: >
+        Builds a Pending record's package with the current auditor, first publishing its metadata to IPFS
+        if creation could not; 503 ipfs_unavailable means that failed again (an IPFS node without a backup
+        only logs it). Signed and Minted records keep the auditor they were packaged for.
       x-required-role: admin
       parameters: [ { name: recordId, in: path, required: true, schema: { type: string } } ]
       responses:
         "200": { description: .rwa package, content: { application/zip: { schema: { type: string, format: binary } } } }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/assets/records/{recordId}/reissue:
     post:
       tags: [assets]
@@ -357,8 +367,8 @@ paths:
       description: >
         Returns a Pending burn, reserving its amount from the record amount minus Burned and unexpired
         Pending burns. Download its package for the auditor. Returns 400 for malformed amounts or metadata
-        rejected by the stored profile, 404 for an unknown record, and 409 for a non-Minted record or an amount
-        above remaining.
+        rejected by the stored profile, 404 for an unknown record, 409 for a non-Minted record or an amount
+        above remaining, and 503 when IPFS does not accept the metadata, in which case no burn is created.
       x-required-role: admin
       parameters: [ { $ref: "#/components/parameters/IdempotencyKey" } ]
       requestBody:
@@ -369,6 +379,7 @@ paths:
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /api/v1/assets/burns/{burnId}/package:
     get:
       tags: [assets]

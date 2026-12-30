@@ -7,6 +7,7 @@ import {
   rwaFactoryV5Abi,
 } from "./abis";
 import {
+  adminTransferDelayProblem,
   auditorChangeDelayProblem,
   buildProjectConfigV3,
   buildProjectConfigV4,
@@ -445,6 +446,27 @@ describe("dealingCutoffProblem", () => {
     expect(dealingCutoffProblem(100_000n, 100_000, 200_000)).toMatch(
       /redemption timeout \(100000 s\).*purchase timeout \(200000 s\)/,
     );
+  });
+});
+
+describe("admin transfer delay", () => {
+  it.each([
+    [0, true],
+    [30 * DAY, true],
+    [30 * DAY + 1, false],
+    [DAY * 1000, false],
+    [-1, false],
+    [1.5, false],
+    [Number.NaN, false],
+  ])("%s seconds", (adminTransferDelay, ok) => {
+    const problem = adminTransferDelayProblem(adminTransferDelay);
+    if (ok) expect(problem).toBeNull();
+    else expect(problem).toMatch(/up to 2592000 \(30 days\)/);
+    const built = buildProjectConfigV4(
+      { ...GOLDEN_ORACLE_V4, adminTransferDelay },
+      CTX,
+    );
+    expect("config" in built).toBe(ok);
   });
 });
 

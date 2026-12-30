@@ -23,12 +23,15 @@ import {MockERC20} from "../test/mocks/token/MockERC20.sol";
 ///
 /// Env overrides configure the project; roles default to the `DEPLOYER_PK` account.
 /// `QUOTE_TOKEN` defaults to a new MockERC20("USD Coin", "USDC", 6).
+/// Other chains than 31337 have no test defaults: the script names the first variable it misses.
+/// `ALLOW_TEST_DEFAULTS=true` brings them back, for a public testnet.
 /// Only an absent variable gets its default: an empty or malformed value stops the script before
 /// it sends a transaction, and so does a mixed-case address with a wrong EIP-55 checksum.
 /// On chain ID 31337, `DEPLOYER_PK` defaults to public Anvil account 0 and
 /// `ADMIN_TRANSFER_DELAY` to 0. Elsewhere the key is required and the delay defaults to
 /// `PRODUCTION_MIN_ADMIN_TRANSFER_DELAY` (one day). See the guard errors below for
-/// missing keys, the explicit zero-delay override and uint48 overflow.
+/// missing keys and the explicit zero-delay override.
+/// The script accepts at most 30 days for `ADMIN_TRANSFER_DELAY`, since a longer one cannot be shortened soon.
 /// `AUDITOR_CHANGE_DELAY` follows the same rules with a seven-day default; the factory caps it at 90 days.
 /// @dev Shared deployment logic without `run()`, so Deploy, DeployFactory and E2EFlow can
 ///      define Forge's default entrypoint independently
@@ -41,6 +44,9 @@ abstract contract DeployBase is Script {
     // gives operators time to react to an admin transfer initiated with a compromised key
     uint48 internal constant PRODUCTION_MIN_ADMIN_TRANSFER_DELAY = 1 days;
 
+    // The contracts accept any delay, and a mistyped one would block admin transfers for years
+    uint48 internal constant MAX_ADMIN_TRANSFER_DELAY = 30 days;
+
     // Default notice outside chain ID 31337 before a new auditor can take effect
     uint48 internal constant DEFAULT_AUDITOR_CHANGE_DELAY = 7 days;
 
@@ -52,16 +58,15 @@ abstract contract DeployBase is Script {
     ///      production deployments should retain the two-step admin transfer delay
     error RefusingZeroAdminTransferDelayOnNonAnvilChain(uint256 chainId);
 
-    /// @dev Rejects ADMIN_TRANSFER_DELAY above type(uint48).max before narrowing from uint256;
-    ///      truncation could turn type(uint48).max + 1 into 0 and bypass the zero-delay guard
-    error AdminTransferDelayExceedsUint48(uint256 delay);
-
     /// @dev Outside chain ID 31337, a zero delay requires ALLOW_ZERO_AUDITOR_CHANGE_DELAY=true;
     ///      without a delay the admin can appoint its own auditor and mint in one transaction
     error RefusingZeroAuditorChangeDelayOnNonAnvilChain(uint256 chainId);
 
     /// @dev Rejects env values above the destination field's range before narrowing
     error EnvValueOutOfRange(string name, uint256 value, uint256 max);
+
+    /// @dev Outside chain ID 31337 this variable has no default unless ALLOW_TEST_DEFAULTS=true
+    error MissingEnvValue(string name);
 
     /// @dev The variable is set to an empty string
     error EmptyEnvValue(string name);
@@ -121,6 +126,7 @@ abstract contract DeployBase is Script {
         config.quoteToken = _env("QUOTE_TOKEN", address(0));
         // STRATEGY_KIND: 0 = Fixed (default), 1 = Oracle; Oracle defaults prices/pricer to zero
         bool oracle = _envBounded("STRATEGY_KIND", 0, 1) == 1;
+        _requireProjectValues(oracle);
         config.strategyKind = oracle ? IRWAFactory.StrategyKind.Oracle : IRWAFactory.StrategyKind.Fixed;
         config.purchasePricePerWholeToken = _env("PURCHASE_PRICE", oracle ? uint256(0) : uint256(2_000_000));
         config.redemptionPricePerWholeToken = _env("REDEMPTION_PRICE", oracle ? uint256(0) : uint256(1_950_000));
@@ -146,6 +152,28 @@ abstract contract DeployBase is Script {
         config.treasury = _env("TREASURY", deployer);
         config.adminTransferDelay = _adminTransferDelay();
         config.auditorChangeDelay = _auditorChangeDelay();
+    }
+
+    /// @dev A test default on a real chain sells the token for a mock anyone can mint, or makes the
+    ///      deployer the auditor. A zero QUOTE_TOKEN also stands for the mock.
+    function _requireProjectValues(bool oracle) private view {
+        if (block.chainid == ANVIL_CHAIN_ID || _env("ALLOW_TEST_DEFAULTS", false)) return;
+        string[10] memory names = [
+            "TOKEN_NAME",
+            "TOKEN_SYMBOL",
+            "PROFILE_DIGEST",
+            "PROJECT_ID",
+            "QUOTE_TOKEN",
+            "ADMIN",
+            "AUDITOR",
+            "TREASURY",
+            "PURCHASE_PRICE",
+            "REDEMPTION_PRICE"
+        ];
+        for (uint256 i = 0; i < (oracle ? 8 : names.length); i++) {
+            if (!_isSet(names[i])) revert MissingEnvValue(names[i]);
+        }
+        if (_env("QUOTE_TOKEN", address(0)) == address(0)) revert MissingEnvValue("QUOTE_TOKEN");
     }
 
     function _envBounded(string memory name, uint256 defaultValue, uint256 max) private view returns (uint256 value) {
@@ -190,11 +218,11 @@ abstract contract DeployBase is Script {
 
     /// @dev Applies the chain-dependent delay defaults and explicit zero-delay override documented above
     function _adminTransferDelay() private view returns (uint48) {
-        uint256 delay = _env(
-            "ADMIN_TRANSFER_DELAY", uint256(block.chainid == ANVIL_CHAIN_ID ? 0 : PRODUCTION_MIN_ADMIN_TRANSFER_DELAY)
+        uint256 delay = _envBounded(
+            "ADMIN_TRANSFER_DELAY",
+            block.chainid == ANVIL_CHAIN_ID ? 0 : PRODUCTION_MIN_ADMIN_TRANSFER_DELAY,
+            MAX_ADMIN_TRANSFER_DELAY
         );
-        // Check the bound before narrowing to uint48
-        if (delay > type(uint48).max) revert AdminTransferDelayExceedsUint48(delay);
         if (block.chainid != ANVIL_CHAIN_ID && delay == 0 && !_env("ALLOW_ZERO_ADMIN_TRANSFER_DELAY", false)) {
             revert RefusingZeroAdminTransferDelayOnNonAnvilChain(block.chainid);
         }
@@ -238,6 +266,27 @@ abstract contract DeployBase is Script {
         console2.log("redemptionManager ", config.redemptionManager);
         console2.log("incomeManager     ", config.incomeManager);
         console2.log("treasury          ", config.treasury);
+        console2.log("=== Settings, compare them with your plan ===");
+        console2.log("name, symbol      ", config.name, config.symbol);
+        console2.log("decimals          ", config.decimals);
+        console2.log("profileDigest     ", vm.toString(config.profileDigest));
+        console2.log("projectId         ", vm.toString(config.projectId));
+        console2.log("adminTransferDelay", config.adminTransferDelay);
+        console2.log("auditorChangeDelay", config.auditorChangeDelay);
+        console2.log("minPurchaseQuote  ", config.minPurchaseQuote);
+        console2.log("redemptionTimeout ", config.redemptionTimeout);
+        console2.log("purchaseTimeout   ", config.purchaseTimeout);
+        if (config.strategyKind == IRWAFactory.StrategyKind.Oracle) {
+            console2.log("priceFeed         ", config.priceFeed);
+            console2.log("priceMaxAge       ", config.priceMaxAge);
+            console2.log("dealingCutoff     ", config.dealingCutoff);
+            console2.log("spreads (bps)     ", config.purchaseSpreadBps, config.redemptionSpreadBps);
+            console2.log("sequencerFeed     ", config.sequencerUptimeFeed);
+            console2.log("sequencerGrace    ", config.sequencerGracePeriod);
+        } else {
+            console2.log("purchasePrice     ", config.purchasePricePerWholeToken);
+            console2.log("redemptionPrice   ", config.redemptionPricePerWholeToken);
+        }
     }
 }
 

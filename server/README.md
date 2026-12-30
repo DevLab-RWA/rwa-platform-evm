@@ -51,7 +51,7 @@ The commands are:
   writes warn. Preflight errors can occur before auditing. Explicit memory mode is throwaway.
 - `cmd/verifyabi`: checks binding selectors/topics against `contracts/out/*.json`, exiting 0
   without checks if the directory is absent.
-- `cmd/reindex`: deletes indexed rows for a running platform to rebuild; see
+- `cmd/reindex`: deletes indexed rows for the platform to rebuild; see
   [Backup, restore, and reindex](#backup-restore-and-reindex).
 - `cmd/keeper`: settles rwa-v4 purchase orders from its own config and gas-only wallet, apart
   from the platform; see [rwa-v4 forward pricing](#rwa-v4-forward-pricing).
@@ -490,8 +490,9 @@ budget; an active chunk may outlast it. See `Indexer.Poll`.
 the chain's shared checkpoint/hash history, purchases, purchase orders, redemption requests and the income read
 models (`income_distributions`, `income_claims`). It preserves profiles, prepared income
 snapshots (`income_preparations`), investor ownership flags, audit logs and idempotency records.
-The command uses stored addresses, including the deploy-time strategy. It deletes data;
-the running platform rescans the chain and rebuilds the indexed views.
+The command uses stored addresses, including the deploy-time strategy. It only deletes data;
+the platform rescans the chain and rebuilds the indexed views after it starts. If the command
+is interrupted, run it again.
 
 Reindex an existing deployment before preparing income snapshots if its indexed history
 predates storage of `RWAToken` `Transfer` events. Gaps in that history can cause
@@ -504,7 +505,8 @@ predates storage of `RWAToken` `Transfer` events. Gaps in that history can cause
 4. Start the platform and wait until the checkpoint's `lastBlock` in `indexer_checkpoints`
    reaches the chain head.
 
-`server/ops/reindex_rehearsal.sh` waits for collection counts to return to their pre-delete values.
+`server/ops/reindex_rehearsal.sh` rehearses this on a test server that keeps running, and waits
+for collection counts to return to their pre-delete values.
 `internal/indexer.TestReindexRehearsalReconstructsIdenticalReadModel` checks redemption-model
 reconstruction on a fake chain without live infrastructure.
 

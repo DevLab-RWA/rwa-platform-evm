@@ -23,6 +23,7 @@ import (
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/assets"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auditlog"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/auth"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/compliance"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
@@ -604,6 +605,22 @@ func TestComplianceStatusIdempotency(t *testing.T) {
 	}
 	if len(env.client.SentTxs) != 1 {
 		t.Errorf("expected exactly 1 broadcast tx, got %d", len(env.client.SentTxs))
+	}
+}
+
+// The key outlives the cached response in the transaction record
+func TestComplianceStatusRejectsKeyOfAnotherChange(t *testing.T) {
+	env := setupTestApp(t)
+	if _, err := env.app.Status.SetStatus(context.Background(), "idem-old", common.HexToAddress("0xB0B1"), bindings.ComplianceStatusAllowed, 0); err != nil {
+		t.Fatal(err)
+	}
+	body := SetStatusRequestBody{Address: addr("0xB0B1"), Status: "Blocked"}
+	w := doJSON(t, env.router, http.MethodPost, "/api/v1/compliance/status", body, map[string]string{"Authorization": env.bearer, "Idempotency-Key": "idem-old"})
+	if w.Code != http.StatusConflict {
+		t.Fatalf("status = %d, want 409, body=%s", w.Code, w.Body.String())
+	}
+	if len(env.client.SentTxs) != 1 {
+		t.Errorf("%d broadcasts, want 1", len(env.client.SentTxs))
 	}
 }
 

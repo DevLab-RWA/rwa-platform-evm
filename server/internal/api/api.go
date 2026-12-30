@@ -28,6 +28,12 @@ const (
 	challengeCreateBurst         = 5
 )
 
+// Limit KYC starts per IP independently of the global limiter
+const (
+	kycStartRatePerSecond = 0.1
+	kycStartBurst         = 5
+)
+
 // Keep per-IP admin-login limits enabled even when global rate limiting is disabled
 const (
 	sessionLoginRatePerSecond = 1
@@ -184,7 +190,8 @@ func NewRouter(app *App) *gin.Engine {
 		// Wallet status requires its own X-Wallet-Session, not an admin JWT
 		v1.GET("/me/wallet-status", auth.RequireWalletSession(app.Sessions), app.getMyWalletStatus)
 		// Start verification for the session wallet, never a request-supplied address
-		v1.POST("/compliance/kyc/start", auth.RequireWalletSession(app.Sessions), app.startKYC)
+		// Each start uses the provider's paid quota, and anyone can create wallets, so the limit is per IP
+		v1.POST("/compliance/kyc/start", auth.RateLimit(kycStartRatePerSecond, kycStartBurst), auth.RequireWalletSession(app.Sessions), app.startKYC)
 		// Public transfer preflight exposes allowed status without full wallet/KYC history
 		v1.GET("/compliance/allowed/:address", app.isAddressAllowed)
 		v1.GET("/compliance/webhooks", adminOnly, app.listWebhookEvents)

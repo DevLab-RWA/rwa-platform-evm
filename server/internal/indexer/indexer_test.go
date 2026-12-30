@@ -3,6 +3,7 @@ package indexer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/big"
 	"testing"
 	"time"
@@ -416,59 +417,199 @@ func TestIndexerReorgBeyondAutomaticPolicyEntersReconciliationRequired(t *testin
 	}
 }
 
-// TestIndexerHeadRegressionBelowCheckpointIsHandledExplicitly checks rollback below a
-// regressed head instead of repeated missing-checkpoint-header failures
-func TestIndexerHeadRegressionBelowCheckpointIsHandledExplicitly(t *testing.T) {
-	source := NewFakeSource()
+// indexedChain indexes blocks 1..head with one event at eventBlock
+func indexedChain(t *testing.T, source ChainSource, fake *FakeSource, head, eventBlock uint64) (*Indexer, *memory.ChainEventRepository, *memory.IndexerCheckpointRepository) {
+	t.Helper()
+	for i := uint64(1); i <= head; i++ {
+		fake.SetHeader(i, 1)
+	}
+	fake.SetHead(head)
+	fake.AddLog(types.Log{Address: addr1, BlockNumber: eventBlock, TxHash: common.HexToHash("0xb001"), Index: 0, Topics: []common.Hash{common.HexToHash("0xbeef")}})
 	checkpoints := memory.NewIndexerCheckpointRepository()
 	events := memory.NewChainEventRepository()
 	blockHashes := memory.NewBlockHashRepository()
 	idx := New(source, checkpoints, events, chainID, []common.Address{addr1}, 1, nil,
-		WithBlockHashRepository(blockHashes), WithMaxRetainedHistory(50))
-
-	for i := uint64(1); i <= 10; i++ {
-		source.SetHeader(i, 1)
-		source.SetHead(i)
-		if i == 7 {
-			source.AddLog(types.Log{Address: addr1, BlockNumber: 7, TxHash: common.HexToHash("0xb001"), Index: 0, Topics: []common.Hash{common.HexToHash("0xbeef")}})
-		}
-		if err := idx.Poll(context.Background()); err != nil {
-			t.Fatalf("poll at block %d: %v", i, err)
-		}
-	}
-
-	// Regress head from 10 to 5 so headers 6..10 disappear, simulating RPC failover.
-	// Fetching the old checkpoint header would repeatedly fail.
-	source.SetHead(5)
-
+		WithBlockHashRepository(blockHashes), WithChunkCommitter(memory.NewChainChunkRepository(events, blockHashes, checkpoints)), withSleepFunc(noSleep))
 	if err := idx.Poll(context.Background()); err != nil {
-		t.Fatalf("Poll during head regression: %v", err)
+		t.Fatalf("first Poll: %v", err)
 	}
+	return idx, events, checkpoints
+}
 
-	cp, err := checkpoints.Get(context.Background(), chainID, CheckpointAddress)
+func storedTxs(t *testing.T, events *memory.ChainEventRepository) []string {
+	t.Helper()
+	list, err := events.ListByName(context.Background(), chainID, addr1.Hex(), common.HexToHash("0xbeef").Hex())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cp.LastBlock != 5 {
-		t.Errorf("LastBlock after head regression = %d, want 5", cp.LastBlock)
+	var out []string
+	for _, e := range list {
+		out = append(out, e.TxHash)
 	}
-	if cp.ReconciliationRequired {
-		t.Error("expected ReconciliationRequired = false: block 5's hash was verified against retained history")
+	return out
+}
+
+// A node that lags on the same chain must not delete events or pause the indexer, however
+// far behind it is
+func TestIndexerWaitsForLaggingNode(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name    string
+		lagging uint64
+		wantErr bool // no retained hash at that height, so the poll cannot conclude anything
+	}{
+		{"a few blocks", 595, false},
+		{"more than the rollback window", 450, false},
+		{"beyond the retained hashes", 100, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fake := NewFakeSource()
+			idx, events, checkpoints := indexedChain(t, fake, fake, 600, 598)
+
+			fake.SetHead(tc.lagging)
+			err := idx.Poll(ctx)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("Poll against the lagging node: %v, want error %v", err, tc.wantErr)
+			}
+			if errors.Is(err, ErrReconciliationRequired) {
+				t.Fatalf("a lagging node paused the indexer: %v", err)
+			}
+			cp, err := checkpoints.Get(ctx, chainID, CheckpointAddress)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cp.LastBlock != 600 || cp.ReconciliationRequired {
+				t.Errorf("checkpoint = %d, reconciliationRequired = %v, want 600 and false", cp.LastBlock, cp.ReconciliationRequired)
+			}
+			if got := storedTxs(t, events); len(got) != 1 {
+				t.Errorf("stored events = %v, want the one at block 598", got)
+			}
+
+			fake.SetHeader(601, 1)
+			fake.SetHead(601)
+			if err := idx.Poll(ctx); err != nil {
+				t.Fatalf("Poll after the node caught up: %v", err)
+			}
+			if cp, _ := checkpoints.Get(ctx, chainID, CheckpointAddress); cp.LastBlock != 601 {
+				t.Errorf("checkpoint = %d after the node caught up, want 601", cp.LastBlock)
+			}
+		})
 	}
-	rolledBack, _ := events.ListByName(context.Background(), chainID, addr1.Hex(), common.HexToHash("0xbeef").Hex())
-	if len(rolledBack) != 0 {
-		t.Errorf("expected the block-7 event to be rolled back after head regression to 5, got %d", len(rolledBack))
+}
+
+// A lower head on another chain is a reorg: the replaced events go
+func TestIndexerRollsBackToLowerHeadOfAnotherChain(t *testing.T) {
+	ctx := context.Background()
+	fake := NewFakeSource()
+	idx, events, checkpoints := indexedChain(t, fake, fake, 10, 7)
+
+	fake.RemoveLogsAtOrAfter(5)
+	fake.SetHeader(5, 2)
+	fake.SetHead(5)
+	if err := idx.Poll(ctx); err != nil {
+		t.Fatalf("Poll at the lower head: %v", err)
+	}
+	if got := storedTxs(t, events); len(got) != 0 {
+		t.Errorf("stored events = %v, want none after the reorg", got)
+	}
+	cp, err := checkpoints.Get(ctx, chainID, CheckpointAddress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cp.LastBlock > 5 || cp.ReconciliationRequired {
+		t.Errorf("checkpoint = %d, reconciliationRequired = %v, want at most 5 and false", cp.LastBlock, cp.ReconciliationRequired)
+	}
+}
+
+// hookSource runs hook once, right after the first header request that follows arming it
+type hookSource struct {
+	*FakeSource
+	hook func()
+}
+
+func (h *hookSource) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
+	header, err := h.FakeSource.HeaderByNumber(ctx, number)
+	if hook := h.hook; hook != nil {
+		h.hook = nil
+		hook()
+	}
+	return header, err
+}
+
+// The checkpoint block is replaced after Poll compared its hash and before the scan
+func TestIndexerNoticesCheckpointReplacedDuringPoll(t *testing.T) {
+	ctx := context.Background()
+	for _, newBlocks := range []uint64{1, 3} {
+		t.Run(fmt.Sprintf("%d new blocks", newBlocks), func(t *testing.T) {
+			fake := NewFakeSource()
+			source := &hookSource{FakeSource: fake}
+			idx, events, checkpoints := indexedChain(t, source, fake, 5, 5)
+
+			head := 5 + newBlocks
+			for n := uint64(6); n <= head; n++ {
+				fake.SetHeader(n, 1)
+			}
+			fake.SetHead(head)
+			replacement := common.HexToHash("0xb002")
+			source.hook = func() {
+				fake.RemoveLogsAtOrAfter(5)
+				for n := uint64(5); n <= head; n++ {
+					fake.SetHeader(n, 2)
+				}
+				fake.AddLog(types.Log{Address: addr1, BlockNumber: 5, TxHash: replacement, Index: 0, Topics: []common.Hash{common.HexToHash("0xbeef")}})
+			}
+			for i := 0; i < 2; i++ {
+				if err := idx.Poll(ctx); err != nil {
+					t.Fatalf("Poll %d: %v", i, err)
+				}
+			}
+			if got := storedTxs(t, events); len(got) != 1 || got[0] != replacement.Hex() {
+				t.Errorf("stored events = %v, want only %s of the new block 5", got, replacement.Hex())
+			}
+			if cp, _ := checkpoints.Get(ctx, chainID, CheckpointAddress); cp.LastBlock != head {
+				t.Errorf("checkpoint = %d, want %d", cp.LastBlock, head)
+			}
+		})
+	}
+}
+
+// forkedSource answers for one block with a header of another fork, like a pool of RPC nodes
+type forkedSource struct {
+	*FakeSource
+	block uint64
+}
+
+func (s *forkedSource) HeaderByNumber(ctx context.Context, number *big.Int) (*types.Header, error) {
+	header, err := s.FakeSource.HeaderByNumber(ctx, number)
+	if err == nil && s.block != 0 && number.Uint64() == s.block {
+		other := *header
+		other.ParentHash = common.HexToHash("0xf0")
+		header = &other
+	}
+	return header, err
+}
+
+func TestIndexerReportsNodesThatDisagree(t *testing.T) {
+	ctx := context.Background()
+	fake := NewFakeSource()
+	source := &forkedSource{FakeSource: fake}
+	idx, _, checkpoints := indexedChain(t, source, fake, 5, 5)
+	fake.SetHeader(6, 1)
+	fake.SetHead(6)
+	source.block = 6
+	if err := idx.Poll(ctx); !errors.Is(err, errCheckpointReplaced) {
+		t.Errorf("Poll = %v, want errCheckpointReplaced", err)
+	}
+	if cp, _ := checkpoints.Get(ctx, chainID, CheckpointAddress); cp.LastBlock != 5 {
+		t.Errorf("checkpoint = %d, want 5", cp.LastBlock)
 	}
 
-	// Restore the same canonical chain; the next Poll must re-ingest its event
-	// successfully
-	source.SetHead(10)
-	if err := idx.Poll(context.Background()); err != nil {
-		t.Fatalf("Poll after head recovers: %v", err)
+	source.block = 0
+	if err := idx.Poll(ctx); err != nil {
+		t.Fatal(err)
 	}
-	reingested, _ := events.ListByName(context.Background(), chainID, addr1.Hex(), common.HexToHash("0xbeef").Hex())
-	if len(reingested) != 1 {
-		t.Fatalf("expected the event to be re-ingested once the head recovers, got %d", len(reingested))
+	if cp, _ := checkpoints.Get(ctx, chainID, CheckpointAddress); cp.LastBlock != 6 {
+		t.Errorf("checkpoint = %d, want 6 once the nodes agree", cp.LastBlock)
 	}
 }
 
@@ -520,6 +661,24 @@ func TestIndexerReplayAfterRollbackStaysIdempotent(t *testing.T) {
 // TestIndexerScanLogsRestrictedRPCRange splits a 40-block backfill into FilterLogs
 // calls of at most 10 blocks through WithMaxLogRange, satisfying the provider limit
 // while ingesting every log
+func TestIsRangeTooLargeError(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"query returned more than 10000 results":         true,
+		"eth_getLogs block range limit exceeded":         true,
+		"Rate limit exceeded, retry in 1s":               false,
+		"429 Too Many Requests: rate limit exceeded":     false,
+		"dial tcp 127.0.0.1:8545: connect: refused":      false,
+		"response size exceeded, use a smaller interval": true,
+	} {
+		if got := isRangeTooLargeError(errors.New(msg)); got != want {
+			t.Errorf("%q = %v, want %v", msg, got, want)
+		}
+	}
+	if isRangeTooLargeError(nil) {
+		t.Error("nil is not a range error")
+	}
+}
+
 func TestIndexerScanLogsRestrictedRPCRange(t *testing.T) {
 	source := NewFakeSource()
 	for i := uint64(1); i <= 40; i++ {

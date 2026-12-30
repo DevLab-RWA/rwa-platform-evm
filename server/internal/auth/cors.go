@@ -19,6 +19,9 @@ var corsAllowedHeaders = strings.Join([]string{
 	WalletSessionHeader,
 }, ", ")
 
+// corsExposedHeaders lets a cross-origin investor app read the pagination headers
+const corsExposedHeaders = "X-Total-Count, X-Page-Size, X-Next-Cursor"
+
 // corsAllowedMethods lists the methods a cross-origin client may use, plus
 // OPTIONS for the preflight itself
 var corsAllowedMethods = strings.Join([]string{
@@ -73,6 +76,7 @@ func CORS(allowedOrigins []string) gin.HandlerFunc {
 
 		h := c.Writer.Header()
 		h.Set("Access-Control-Allow-Origin", origin)
+		h.Set("Access-Control-Expose-Headers", corsExposedHeaders)
 
 		if c.Request.Method == http.MethodOptions {
 			// Answer the preflight here. Browsers send no Authorization header on

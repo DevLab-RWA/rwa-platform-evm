@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -184,6 +185,10 @@ func (app *App) createRecord(c *gin.Context) {
 	})
 	if err != nil {
 		app.recordAuditResult(c.Request.Context(), intentID, "assets", actor, "assets.createRecord", body.RecordID, false, map[string]any{"error": err.Error()})
+		if errors.Is(err, assets.ErrMetadataNotPublished) {
+			failNotPublished(c, err, recordNotPublished)
+			return
+		}
 		failErr(c, http.StatusBadRequest, CodeBadRequest, err)
 		return
 	}
@@ -234,6 +239,14 @@ func rejectedRecordError(rec *models.AssetRecord) error {
 	return nil
 }
 
+// failNotPublished logs the cause, which may name the IPFS host, and answers without it
+func failNotPublished(c *gin.Context, err error, message string) {
+	log.Printf("api: %v", err)
+	fail(c, http.StatusServiceUnavailable, CodeIPFSUnavailable, message)
+}
+
+const recordNotPublished = "the record is saved, but its metadata could not be published to IPFS; downloading its package tries again"
+
 // downloadPackage handles admin-only GET /api/v1/assets/records/{recordId}/package. It
 // rebuilds the record's deterministic .rwa archive as application/zip, including
 // manifest, profile, metadata, typed data and proofs.
@@ -265,6 +278,10 @@ func (app *App) downloadPackage(c *gin.Context) {
 	}
 
 	zipBytes, err := app.Records.BuildPackage(c.Request.Context(), rec, profileDigestBytes, profileDoc.ProfileRaw)
+	if errors.Is(err, assets.ErrMetadataNotPublished) {
+		failNotPublished(c, err, recordNotPublished)
+		return
+	}
 	if err != nil {
 		failInternal(c, err)
 		return

@@ -125,12 +125,13 @@ type KYCEventRepository interface {
 	ListAppliedWithTx(ctx context.Context) ([]*models.KYCEvent, error)
 	// ClaimLatestForAddress atomically records a greater (occurredAt, eventKey) or an
 	// initial claim. Later time wins, then lexicographically greater key. Return true on
-	// acquisition, false for equal/newer existing claims; finalizeClaim chooses Accepted
-	// or Recorded according to outcome.
+	// acquisition, false for equal/newer existing claims. Pending events do not claim.
 	ClaimLatestForAddress(ctx context.Context, address string, occurredAt time.Time, eventKey string) (bool, error)
 	// CurrentClaimEventKey returns the address's claim key or ErrNotFound. The reconciler
 	// compares it to detect superseded decisions before relay.
 	CurrentClaimEventKey(ctx context.Context, address string) (string, error)
+	// CurrentClaimTime returns the occurredAt of the address's claim or ErrNotFound
+	CurrentClaimTime(ctx context.Context, address string) (time.Time, error)
 }
 
 // ComplianceOperationRepository persists submitted compliance status transactions

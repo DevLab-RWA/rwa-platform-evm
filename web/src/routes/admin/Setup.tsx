@@ -5,12 +5,14 @@ import { useAsync } from "../../hooks/useAsync";
 import { api, ApiError } from "../../lib/client";
 import type { components } from "../../lib/api-types";
 import {
+  adminTransferDelayProblem,
   auditorChangeDelayProblem,
   buildProjectConfigV3,
   buildProjectConfigV4,
   buildProjectConfigV5,
   dealingCutoffProblem,
   DEFAULT_AUDITOR_CHANGE_DELAY_SECONDS,
+  MAX_ADMIN_TRANSFER_DELAY_SECONDS,
   MAX_AUDITOR_CHANGE_DELAY_SECONDS,
   MAX_TIMEOUT_SECONDS,
   MIN_TIMEOUT_SECONDS,
@@ -963,10 +965,12 @@ function DeployFormBody({
       : cutoffProblem;
   const redemptionTimeoutFraction = !Number.isInteger(form.redemptionTimeout);
   const purchaseTimeoutFraction = !Number.isInteger(form.purchaseTimeout);
+  const adminDelayError = adminTransferDelayProblem(form.adminTransferDelay);
   const auditorDelayError = v5
     ? auditorChangeDelayProblem(form.auditorChangeDelay, bootstrap.chainId)
     : null;
   const readyToReview =
+    adminDelayError === null &&
     auditorDelayError === null &&
     Boolean(form.name) &&
     Boolean(form.symbol) &&
@@ -1531,9 +1535,23 @@ function DeployFormBody({
           id="adminTransferDelay"
           type="number"
           min={0}
+          max={MAX_ADMIN_TRANSFER_DELAY_SECONDS}
           value={form.adminTransferDelay}
           onChange={(e) => set("adminTransferDelay", Number(e.target.value))}
+          aria-describedby={
+            adminDelayError ? "adminTransferDelay-error" : undefined
+          }
+          aria-invalid={adminDelayError ? true : undefined}
         />
+        {adminDelayError && (
+          <span
+            className="async-state--error"
+            id="adminTransferDelay-error"
+            role="alert"
+          >
+            {adminDelayError}
+          </span>
+        )}
       </div>
       {v5 && (
         <div className="field">

@@ -518,3 +518,42 @@ func TestReplicationManagerVerifyDemotesACorruptedArchiveBlock(t *testing.T) {
 		t.Fatal("a record whose archive block no longer hashes to its CID is still reported durably published")
 	}
 }
+
+func TestIsPublishedNeedsOnlyTheLocalNode(t *testing.T) {
+	ctx := context.Background()
+	data := []byte(`{"asset":"gold-bar-published"}`)
+	cid, err := ComputeCIDv1Raw(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	down := &failingClient{err: errors.New("down")}
+	for name, tc := range map[string]struct {
+		local Client
+		want  bool
+	}{
+		"backup down":     {NewFakeClient(), true},
+		"local node down": {&pinOKRetrieveFailsClient{FakeClient: NewFakeClient()}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rm := NewReplicationManager(tc.local, []Destination{{Name: "backup", Client: down}}, 1, memory.NewPublicationRepository())
+			if got, err := rm.IsPublished(ctx, "rec", cid); err != nil || got {
+				t.Fatalf("before Publish: %v, %v, want false", got, err)
+			}
+			if _, err := rm.Publish(ctx, "rec", data); err == nil {
+				t.Fatal("Publish must report the failure")
+			}
+			if got, err := rm.IsPublished(ctx, "rec", cid); err != nil || got != tc.want {
+				t.Errorf("after Publish: %v, %v, want %v", got, err, tc.want)
+			}
+			if err := rm.Verify(ctx, "rec"); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := rm.IsPublished(ctx, "rec", cid); err != nil || got != tc.want {
+				t.Errorf("after Verify: %v, %v, want %v", got, err, tc.want)
+			}
+			if got, err := rm.IsPublished(ctx, "rec", "another-cid"); err != nil || got {
+				t.Errorf("another CID: %v, %v, want false", got, err)
+			}
+		})
+	}
+}

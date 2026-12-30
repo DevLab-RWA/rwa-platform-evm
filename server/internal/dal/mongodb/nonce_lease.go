@@ -22,7 +22,7 @@ type nonceLeaseRepo struct{ coll *mongo.Collection }
 // pattern.
 func (r *nonceLeaseRepo) Acquire(ctx context.Context, key, holderID string, ttl time.Duration) (uint64, bool, error) {
 	now := time.Now().UTC()
-	filter := bson.M{"_id": key, "expiresAt": bson.M{"$lt": now}}
+	filter := bson.M{"_id": key, "expiresAt": bson.M{"$lte": now}}
 	pipeline := mongo.Pipeline{
 		{
 			{

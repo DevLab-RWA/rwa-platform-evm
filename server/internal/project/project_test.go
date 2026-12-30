@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"math/big"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/bindings"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/blockchain"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/memory"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 )
@@ -371,6 +373,7 @@ func (f *verifyFixture) seedDeployEvent(t *testing.T, chainEvents *memory.ChainE
 		Data: map[string]any{
 			"projectId":     common.Hash(f.cfg.ProjectID).Hex(),
 			"profileDigest": common.Hash(f.cfg.ProfileDigest).Hex(),
+			"token":         f.tokenAddr.Hex(),
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -1052,7 +1055,8 @@ func TestReconcileDeploymentDemotesOnReorg(t *testing.T) {
 		t.Fatalf("precondition: expected Active, got %s", p.Status)
 	}
 
-	// Indexer rollback deletes the adopting event
+	// The reorg drops the transaction, and the indexer rollback deletes its event
+	f.client.RemoveReceipt(f.txHash)
 	if _, err := chainEvents.DeleteFromBlock(context.Background(), 31337, f.factoryAddr.Hex(), 1); err != nil {
 		t.Fatal(err)
 	}
@@ -1115,7 +1119,8 @@ func TestReconcileDeploymentIgnoresRemovedEvent(t *testing.T) {
 		if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusActive {
 			t.Fatalf("precondition: status %s, want Active", p.Status)
 		}
-		// replace the stored event by its Removed twin
+		// the chain drops the transaction; replace the stored event by its Removed twin
+		f.client.RemoveReceipt(f.txHash)
 		if _, err := chainEvents.DeleteFromBlock(ctx, 31337, f.factoryAddr.Hex(), 1); err != nil {
 			t.Fatal(err)
 		}
@@ -1127,6 +1132,248 @@ func TestReconcileDeploymentIgnoresRemovedEvent(t *testing.T) {
 		}
 		if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusUndeployed {
 			t.Errorf("status = %s, want Undeployed once the only matching event is Removed", p.Status)
+		}
+	})
+}
+
+// setPurchasePrice changes the live price as the pricer does after deployment
+func (f *verifyFixture) setPurchasePrice(t *testing.T, price int64) {
+	t.Helper()
+	f.setView(t, bindings.NewFixedPriceStrategy().ABI, "purchasePricePerWholeToken", big.NewInt(price))
+}
+
+func (f *verifyFixture) setView(t *testing.T, contract abi.ABI, method string, value any) {
+	t.Helper()
+	call, err := contract.Pack(method)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := contract.Methods[method].Outputs.Pack(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.client.CallResponses[common.Bytes2Hex(call)] = out
+}
+
+// Rewinding the indexer deletes the ProjectDeployed event for a while. The deployment is
+// still on the chain, so the project stays Active, even with a price changed since.
+func TestReconcileDeploymentKeepsProjectWhileIndexerRewinds(t *testing.T) {
+	ctx := context.Background()
+	f := newVerifyFixture(t)
+	chainEvents := memory.NewChainEventRepository()
+	f.seedDeployEvent(t, chainEvents)
+	reconcile := func(when string) {
+		t.Helper()
+		if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+			t.Fatalf("ReconcileDeployment %s: %v", when, err)
+		}
+		if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusActive {
+			t.Fatalf("status %s = %s (%s), want Active", when, p.Status, p.VerificationNote)
+		}
+	}
+	reconcile("after the deployment")
+
+	f.setPurchasePrice(t, 123456789)
+	if _, err := chainEvents.DeleteFromBlock(ctx, 31337, f.factoryAddr.Hex(), 1); err != nil {
+		t.Fatal(err)
+	}
+	reconcile("after the rewind")
+	f.seedDeployEvent(t, chainEvents)
+	reconcile("after indexing again")
+}
+
+// A project of another profile is not kept: its event would never be adopted again
+func TestReconcileDeploymentDropsProjectOfAnotherProfile(t *testing.T) {
+	ctx := context.Background()
+	f := newVerifyFixture(t)
+	chainEvents := memory.NewChainEventRepository()
+	f.seedDeployEvent(t, chainEvents)
+	if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.svc.GetProject(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.ProfileDigest = common.HexToHash("0x01").Hex()
+	if err := f.projectRepo.Upsert(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chainEvents.DeleteFromBlock(ctx, 31337, f.factoryAddr.Hex(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusUndeployed {
+		t.Errorf("status = %s, want Undeployed", p.Status)
+	}
+}
+
+// A reorg can include the same deploy transaction again with other contract addresses
+func TestReconcileDeploymentFollowsMovedAddresses(t *testing.T) {
+	ctx := context.Background()
+	f := newVerifyFixture(t)
+	chainEvents := memory.NewChainEventRepository()
+	f.seedDeployEvent(t, chainEvents)
+	if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+		t.Fatal(err)
+	}
+	p, err := f.svc.GetProject(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Addresses.Token = common.HexToAddress("0x01d").Hex() // adopted before the reorg
+	if err := f.projectRepo.Upsert(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusActive || p.Addresses.Token != f.tokenAddr.Hex() {
+		t.Fatalf("project = %s with token %s, want Active with %s", p.Status, p.Addresses.Token, f.tokenAddr.Hex())
+	}
+
+	// the same while the event is not indexed
+	if err := f.projectRepo.Upsert(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chainEvents.DeleteFromBlock(ctx, 31337, f.factoryAddr.Hex(), 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusUndeployed {
+		t.Errorf("status = %s, want Undeployed while the adopted addresses are not the deployed ones", p.Status)
+	}
+}
+
+// hookClient runs hook once, in the middle of a verification
+type hookClient struct {
+	blockchain.Client
+	hook func()
+}
+
+func (c *hookClient) TransactionByHash(ctx context.Context, hash common.Hash) (*types.Transaction, bool, error) {
+	if hook := c.hook; hook != nil {
+		c.hook = nil
+		hook()
+	}
+	return c.Client.TransactionByHash(ctx, hash)
+}
+
+func TestAcceptChanges(t *testing.T) {
+	ctx := context.Background()
+	fail := func(t *testing.T, f *verifyFixture) {
+		t.Helper()
+		p, err := f.svc.VerifyDeployment(ctx, f.txHash, f.profile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Status != models.ProjectStatusFailed {
+			t.Fatalf("precondition: status = %s, want Failed", p.Status)
+		}
+	}
+
+	t.Run("accepts values that role holders changed", func(t *testing.T) {
+		f := newVerifyFixture(t)
+		treasury, auditor, operator := common.HexToAddress("0xC001"), common.HexToAddress("0xC002"), common.HexToAddress("0xC003")
+		f.setPurchasePrice(t, 123456789)
+		f.setView(t, bindings.NewVault().ABI, "treasury", treasury)
+		f.setView(t, bindings.NewSupplyController().ABI, "auditor", auditor)
+		stubRoleHolders(t, f.client, common.HexToAddress("0xB002"), bindings.ComplianceRole, operator)
+		fail(t, f)
+
+		_, listed, err := f.svc.AcceptChanges(ctx, f.profileRepo, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusFailed {
+			t.Fatalf("status after listing = %s, want still Failed", p.Status)
+		}
+
+		p, changes, err := f.svc.AcceptChanges(ctx, f.profileRepo, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if p.Status != models.ProjectStatusActive {
+			t.Fatalf("status = %s (%s), want Active", p.Status, p.VerificationNote)
+		}
+		if !slices.Equal(listed, changes) {
+			t.Errorf("listed %v, accepted %v", listed, changes)
+		}
+		list := strings.Join(changes, "\n")
+		for _, want := range []string{"purchasePricePerWholeToken = 123456789", treasury.Hex(), auditor.Hex(), operator.Hex(), "missing required roles"} {
+			if !strings.Contains(list, want) {
+				t.Errorf("changes do not mention %q:\n%s", want, list)
+			}
+		}
+		if p.Treasury == treasury.Hex() || p.Auditor == auditor.Hex() {
+			t.Errorf("treasury %s, auditor %s: the project must keep its deployment values", p.Treasury, p.Auditor)
+		}
+		// the next pass keeps the decision
+		chainEvents := memory.NewChainEventRepository()
+		f.seedDeployEvent(t, chainEvents)
+		if err := f.svc.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+			t.Fatal(err)
+		}
+		if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusActive {
+			t.Errorf("status after the next pass = %s, want Active", p.Status)
+		}
+	})
+
+	t.Run("survives a platform pass that runs meanwhile", func(t *testing.T) {
+		f := newVerifyFixture(t)
+		f.setPurchasePrice(t, 123456789)
+		fail(t, f)
+		chainEvents := memory.NewChainEventRepository()
+		f.seedDeployEvent(t, chainEvents)
+		client := &hookClient{Client: f.client, hook: func() {
+			if _, _, err := f.svc.AcceptChanges(ctx, f.profileRepo, true); err != nil {
+				t.Error(err)
+			}
+		}}
+		platform := New(client, f.factoryAddr, f.projectRepo, 31337, f.svc.adminAddress)
+		if err := platform.ReconcileDeployment(ctx, chainEvents, f.profileRepo); err != nil {
+			t.Fatal(err)
+		}
+		if p, _ := f.svc.GetProject(ctx); p.Status != models.ProjectStatusActive {
+			t.Errorf("status = %s (%s), want Active", p.Status, p.VerificationNote)
+		}
+	})
+
+	t.Run("refuses wiring that nobody can change", func(t *testing.T) {
+		f := newVerifyFixture(t)
+		f.setPurchasePrice(t, 123456789)
+		f.setView(t, bindings.NewVault().ABI, "quoteToken", common.HexToAddress("0xBAD"))
+		fail(t, f)
+		stored, _ := f.svc.GetProject(ctx)
+		stored.VerificationNote = "stored reason"
+		if err := f.projectRepo.Upsert(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		p, _, err := f.svc.AcceptChanges(ctx, f.profileRepo, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		requireFailed(t, p, "vault.quoteToken")
+		if after, _ := f.svc.GetProject(ctx); after.VerificationNote != "stored reason" {
+			t.Errorf("listing changed the stored reason to %q", after.VerificationNote)
+		}
+		if p, _, err = f.svc.AcceptChanges(ctx, f.profileRepo, true); err != nil {
+			t.Fatal(err)
+		}
+		requireFailed(t, p, "vault.quoteToken")
+	})
+
+	t.Run("refuses a project that is not Failed", func(t *testing.T) {
+		f := newVerifyFixture(t)
+		if _, err := f.svc.VerifyDeployment(ctx, f.txHash, f.profile); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := f.svc.AcceptChanges(ctx, f.profileRepo, true); err == nil {
+			t.Error("AcceptChanges succeeded on an Active project")
 		}
 	})
 }

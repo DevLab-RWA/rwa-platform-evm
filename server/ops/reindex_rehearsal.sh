@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Run go run ./cmd/reindex, then poll until collection counts match their pre-drop
-# values. A platform server must already be running against the same MongoDB and chain;
+# For test servers: run go run ./cmd/reindex, then poll until collection counts match
+# their pre-drop values. A platform server must already be running against the same MongoDB and chain;
 # its 5-to-15-second reconcile loops rebuild the data (cmd/platform/main.go).
 #
 # reindex reads addresses from the DB Project and only drops data; it never scans. See

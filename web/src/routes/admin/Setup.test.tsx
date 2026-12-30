@@ -261,9 +261,9 @@ describe("Setup load-existing-profile on mount", () => {
 
     // The create flow shows, and Deployment stays locked
     await screen.findByRole("button", { name: "Validate profile" });
-    expect(
-      screen.getByText(/Create the Asset Profile above to supply project ID/i),
-    ).toBeInTheDocument();
+    await screen.findByText(
+      /Create the Asset Profile above to supply project ID/i,
+    );
     expect(
       screen.queryByRole("button", { name: "Review deployment" }),
     ).toBeNull();

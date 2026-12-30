@@ -1,6 +1,7 @@
 package blockchain
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"errors"
@@ -8,6 +9,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -72,6 +74,9 @@ var ErrAmbiguousBroadcast = errors.New("blockchain: ambiguous broadcast outcome"
 // such as a process with an in-memory repository, should stop instead of retrying.
 var ErrNeedsIntervention = errors.New("blockchain: operator intervention required")
 
+// ErrIdempotencyKeyReused rejects a key that already belongs to a different call
+var ErrIdempotencyKeyReused = errors.New("blockchain: idempotency key was already used for a different transaction")
+
 // isAmbiguousBroadcast classifies ErrAmbiguousBroadcast, context
 // cancellation/deadlines, net.Error and EOF errors as unknown outcomes: the node may
 // have accepted the transaction before losing acknowledgement. Other errors are treated
@@ -95,6 +100,16 @@ func isAmbiguousBroadcast(err error) bool {
 		return true
 	}
 	return false
+}
+
+// isAlreadyKnown recognizes a node that refuses bytes it already holds: the transaction is
+// in its mempool, for example after a rebroadcast by RefreshStatuses
+func isAlreadyKnown(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "already known") || strings.Contains(msg, "alreadyknown") || strings.HasPrefix(msg, "known transaction")
 }
 
 // encodeSignedTx returns 0x-prefixed transaction bytes for persistence before
@@ -233,6 +248,15 @@ func (m *txManager) lockFor(addr common.Address) *sync.Mutex {
 	return l
 }
 
+// sameCall reports whether req asks for the call that tx already carries
+func sameCall(tx *models.Transaction, req SubmitRequest) bool {
+	value := "0"
+	if req.Value != nil {
+		value = req.Value.String()
+	}
+	return strings.EqualFold(tx.To, req.To.Hex()) && bytes.Equal(common.FromHex(tx.Data), req.Data) && tx.Value == value
+}
+
 // isRetryableStatus permits same-key Submit retries for TxFailed. TxReorged and
 // TxNonceConsumedExternally require the stored AllowReorgRetry flag: otherwise an
 // original or untracked replacement could still perform the operation. See
@@ -295,6 +319,8 @@ func (m *txManager) Submit(ctx context.Context, req SubmitRequest) (*models.Tran
 				return nil, err
 			}
 			existing = nil
+		} else if !sameCall(existing, req) {
+			return nil, fmt.Errorf("%w (%s)", ErrIdempotencyKeyReused, existing.ID)
 		} else if !isRetryableStatus(existing) {
 			return existing, nil // already submitted (or in flight, or ambiguous) under this key
 		}
@@ -377,7 +403,7 @@ func (m *txManager) Submit(ctx context.Context, req SubmitRequest) (*models.Tran
 		return nil, fmt.Errorf("blockchain: persist retried transaction: %w", err)
 	}
 
-	if err := m.client.SendTransaction(ctx, signedTx); err != nil {
+	if err := m.client.SendTransaction(ctx, signedTx); err != nil && !isAlreadyKnown(err) {
 		if isAmbiguousBroadcast(err) {
 			// Retain TxBroadcastUnknown for RefreshStatuses; same-key Submit must not start
 			// another operation
@@ -458,6 +484,8 @@ func (m *txManager) needsInterventionTx(ctx context.Context, from common.Address
 	if err != nil {
 		return nil, fmt.Errorf("blockchain: list blocking transactions: %w", err)
 	}
+	// Records built from events describe the wallet's history, not transactions sent here
+	stuck = slices.DeleteFunc(stuck, models.IsEventDerived)
 	for _, tx := range stuck {
 		if tx.Status == models.TxNeedsIntervention && strings.EqualFold(tx.From, from.Hex()) {
 			return tx, nil
@@ -602,7 +630,8 @@ const postConfirmationReorgWindow = 256
 
 // RefreshStatuses repairs replacement links, resolves TxBroadcastUnknown from
 // Submit/Replace and updates non-final records, including Confirmed transactions within
-// the reorg window
+// the reorg window. A failure on one record does not stop the others; joined errors are
+// returned.
 func (m *txManager) RefreshStatuses(ctx context.Context, confirmations uint64) error {
 	if err := m.reconcileReplacements(ctx); err != nil {
 		return err
@@ -623,7 +652,12 @@ func (m *txManager) RefreshStatuses(ctx context.Context, confirmations uint64) e
 		return err
 	}
 
+	var errs []error
 	for _, tx := range all {
+		if err := ctx.Err(); err != nil {
+			errs = append(errs, err)
+			break
+		}
 		// txindex.ReconcileStackTransactions owns event-derived records and their statuses;
 		// skip them here because they lack a signed payload and meaningful nonce
 		if models.IsEventDerived(tx) {
@@ -633,10 +667,10 @@ func (m *txManager) RefreshStatuses(ctx context.Context, confirmations uint64) e
 			continue
 		}
 		if err := m.refreshOne(ctx, tx, currentBlock, confirmations); err != nil {
-			return err
+			errs = append(errs, fmt.Errorf("blockchain: refresh transaction %s: %w", tx.ID, err))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // isFinal accepts TxReplaced and TxFailed immediately, and TxConfirmed once
@@ -658,7 +692,7 @@ func (m *txManager) refreshOne(ctx context.Context, tx *models.Transaction, curr
 	receipt, err := m.client.TransactionReceipt(ctx, common.HexToHash(tx.TxHash))
 	if err != nil {
 		if errors.Is(err, ethereum.NotFound) {
-			return m.handleMissingReceipt(ctx, tx)
+			return m.handleMissingReceipt(ctx, tx, currentBlock, confirmations)
 		}
 		return err
 	}
@@ -666,15 +700,25 @@ func (m *txManager) refreshOne(ctx context.Context, tx *models.Transaction, curr
 }
 
 // handleMissingReceipt handles a receipt lookup that returned NotFound
-func (m *txManager) handleMissingReceipt(ctx context.Context, tx *models.Transaction) error {
-	switch tx.Status {
-	case models.TxBroadcastUnknown, models.TxPending:
-		// A mined nonce beyond this attempt, without its receipt, is treated as external
-		// nonce consumption
-		consumed, err := m.nonceConsumedExternally(ctx, tx)
-		if err != nil {
+func (m *txManager) handleMissingReceipt(ctx context.Context, tx *models.Transaction, currentBlock, confirmations uint64) error {
+	consumed, err := m.nonceConsumedExternally(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if consumed {
+		// The block with tx can arrive between the receipt and the nonce lookups
+		receipt, err := m.client.TransactionReceipt(ctx, common.HexToHash(tx.TxHash))
+		if err == nil {
+			return m.handleReceipt(ctx, tx, receipt, currentBlock, confirmations)
+		} else if !errors.Is(err, ethereum.NotFound) {
 			return err
 		}
+		if restored, err := m.restoreMinedOriginal(ctx, tx, currentBlock, confirmations); err != nil || restored {
+			return err
+		}
+	}
+	switch tx.Status {
+	case models.TxBroadcastUnknown, models.TxPending, models.TxNeedsIntervention:
 		if consumed {
 			return m.markNonceConsumedExternally(ctx, tx)
 		}
@@ -683,12 +727,75 @@ func (m *txManager) handleMissingReceipt(ctx context.Context, tx *models.Transac
 			// and let a later tick's receipt lookup decide the outcome
 			return m.rebroadcastUnknown(ctx, tx)
 		}
-		return nil // TxPending: still simply unmined, nothing to do
+		return nil // still simply unmined, nothing to do
 	case models.TxMined, models.TxConfirmed, models.TxReverted, models.TxReorged:
 		// A previously observed receipt is missing; mark the transaction reorged
 		return m.markReorged(ctx, tx)
 	default:
 		return nil
+	}
+}
+
+// restoreMinedOriginal looks for a receipt of a transaction that tx replaced, directly or
+// through other replacements. The original can win the race for the nonce; it then takes
+// its status from the receipt. TxFailed is final, so the replacements get it only once the
+// original is confirmed: until then a reorg can still put one of them in the block.
+func (m *txManager) restoreMinedOriginal(ctx context.Context, tx *models.Transaction, currentBlock, confirmations uint64) (bool, error) {
+	replacements := []*models.Transaction{tx}
+	for id := tx.Replaces; id != ""; {
+		original, err := m.txs.Get(ctx, id)
+		if errors.Is(err, repository.ErrNotFound) {
+			return false, nil
+		} else if err != nil {
+			return false, err
+		}
+		if original.Nonce != tx.Nonce {
+			return false, nil // sent again after a reorg
+		}
+		receipt, err := m.client.TransactionReceipt(ctx, common.HexToHash(original.TxHash))
+		if errors.Is(err, ethereum.NotFound) {
+			replacements = append(replacements, original)
+			id = original.Replaces
+			continue
+		} else if err != nil {
+			return false, err
+		}
+		if original.Status == models.TxReplaced {
+			original.Status = models.TxPending
+			original.ReplacedBy = ""
+		}
+		if err := m.handleReceipt(ctx, original, receipt, currentBlock, confirmations); err != nil {
+			return false, err
+		}
+		if !isMined(original) || currentBlock < original.BlockNumber+confirmations {
+			if tx.Status == models.TxNeedsIntervention || tx.Status == models.TxNonceConsumedExternally {
+				// Nothing is left to resolve, so stop blocking the signer
+				tx.Status = models.TxPending
+				tx.UpdatedAt = time.Now().UTC()
+				return true, m.txs.Update(ctx, tx)
+			}
+			return true, nil
+		}
+		for _, r := range replacements {
+			r.Status = models.TxFailed
+			r.ReplacedBy = ""
+			r.UpdatedAt = time.Now().UTC()
+			if err := m.txs.Update(ctx, r); err != nil {
+				return false, err
+			}
+		}
+		return true, nil
+	}
+	return false, nil
+}
+
+// isMined reports whether tx was last seen in a block
+func isMined(tx *models.Transaction) bool {
+	switch tx.Status {
+	case models.TxMined, models.TxConfirmed, models.TxReverted:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -713,16 +820,21 @@ func (m *txManager) markNonceConsumedExternally(ctx context.Context, tx *models.
 	return m.txs.Update(ctx, tx)
 }
 
-// rebroadcastUnknown resends persisted bytes unchanged and ignores send errors,
-// including already-known or nonce-too-low responses. RefreshStatuses resolves the
-// outcome from receipts or a mined nonce beyond this attempt.
+// rebroadcastUnknown resends persisted bytes unchanged. Once the node holds them the
+// transaction is Pending and its fee can be raised. Other send errors are ignored:
+// RefreshStatuses resolves the outcome from receipts or a mined nonce beyond this attempt.
 func (m *txManager) rebroadcastUnknown(ctx context.Context, tx *models.Transaction) error {
 	signedTx, err := decodeSignedTx(tx.SignedRawTx)
 	if err != nil {
 		return fmt.Errorf("blockchain: rebroadcast %s: %w", tx.ID, err)
 	}
-	_ = m.client.SendTransaction(ctx, signedTx)
-	return nil
+	if err := m.client.SendTransaction(ctx, signedTx); err != nil && !isAlreadyKnown(err) {
+		return nil
+	}
+	tx.Status = models.TxPending
+	tx.UpdatedAt = time.Now().UTC()
+	_, err = m.txs.UpdateConditional(ctx, tx, tx.Version) // a concurrent writer knows better
+	return err
 }
 
 // handleReceipt advances tx's status from a receipt, after checking that the
@@ -813,6 +925,12 @@ func (m *txManager) reconcileReplacements(ctx context.Context) error {
 		}
 		if original.Status == models.TxReplaced {
 			continue // already linked
+		}
+		if isMined(original) && !isMined(tx) {
+			continue // the original won the nonce, see restoreMinedOriginal
+		}
+		if original.Nonce != tx.Nonce {
+			continue // sent again after a reorg
 		}
 		original.Status = models.TxReplaced
 		original.ReplacedBy = tx.ID
@@ -944,7 +1062,7 @@ func (m *txManager) Replace(ctx context.Context, id string, signer Signer, bumpP
 		return nil, fmt.Errorf("blockchain: transaction %s was concurrently modified by another replacement attempt; aborting without broadcasting", id)
 	}
 
-	if err := m.client.SendTransaction(ctx, signedTx); err != nil {
+	if err := m.client.SendTransaction(ctx, signedTx); err != nil && !isAlreadyKnown(err) {
 		if isAmbiguousBroadcast(err) {
 			// the record is already TxBroadcastUnknown and RefreshStatuses resolves it
 			return nil, fmt.Errorf("blockchain: SendTransaction (replacement, outcome unknown): %w", err)

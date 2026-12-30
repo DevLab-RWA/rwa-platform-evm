@@ -7,8 +7,8 @@
 // Deployments indexed before RWAToken Transfer logs were stored need one reindex before
 // POST /api/v1/income/distributions can prepare snapshots.
 //
-// A running platform rebuilds indexed data; reindex does not scan. Use
-// server/ops/reindex_rehearsal.sh for before/after counts or internal/indexer's
+// Stop the platform first; it rebuilds the data after it starts again, reindex does not
+// scan. Use server/ops/reindex_rehearsal.sh for before/after counts or internal/indexer's
 // TestReindexRehearsalReconstructsIdenticalReadModel for a fake-chain check.
 //
 // Usage: go run ./cmd/reindex --config <path> [--yes]
@@ -28,6 +28,7 @@ import (
 
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/config"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal"
+	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/models"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/dal/mongodb"
 	"github.com/devlab-rwa/rwa-platform-evm/server/internal/indexer"
 
@@ -48,10 +49,10 @@ func main() {
 		log.Fatalf("reindex: config: %v", err)
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	connectCtx, cancelConnect := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancelConnect()
 
-	client, err := dal.Connect(ctx, cfg.MongoURI)
+	client, err := dal.Connect(connectCtx, cfg.MongoURI)
 	if err != nil {
 		log.Fatalf("reindex: connecting to MongoDB: %v", err)
 	}
@@ -59,21 +60,11 @@ func main() {
 	db := client.Database(cfg.MongoDB)
 	repos := mongodb.New(db)
 
-	// Delete child events at the token, compliance, supply controller, Vault, escrow and
-	// strategy addresses stored in Project.Addresses; retain factory events
-	p, err := repos.Projects.Get(ctx)
+	p, err := repos.Projects.Get(connectCtx)
 	if err != nil {
 		log.Fatalf("reindex: loading project record (contract addresses come from the database, not config): %v", err)
 	}
-	addresses := map[string]string{
-		"token":             p.Addresses.Token,
-		"compliance":        p.Addresses.Compliance,
-		"supplyController":  p.Addresses.SupplyController,
-		"vault":             p.Addresses.Vault,
-		"redemptionEscrow":  p.Addresses.RedemptionEscrow,
-		"strategy":          p.Addresses.Strategy,
-		"incomeDistributor": p.Addresses.IncomeDistributor,
-	}
+	addresses := rescanned(p)
 
 	fmt.Println("=== reindex rehearsal ===")
 	fmt.Printf("chainId=%d mongoDb=%s\n", cfg.ChainID, cfg.MongoDB)
@@ -81,9 +72,10 @@ func main() {
 		fmt.Printf("  %-16s %s\n", role, addr)
 	}
 	fmt.Println("This will DROP chain_events, indexer_checkpoints, purchases, purchase_orders,")
-	fmt.Println("redemption_requests, income_distributions and income_claims, then rely on the platform server's own background reconcile")
-	fmt.Println("loops to rebuild them from the chain. Asset profiles, investor ownership flags,")
-	fmt.Println("and audit logs are NOT touched.")
+	fmt.Println("redemption_requests, income_distributions and income_claims. The platform server rebuilds")
+	fmt.Println("them from the chain. Stop it now and start it when this command is done: until the rebuild")
+	fmt.Println("ends it would show incomplete data. Asset profiles, investor ownership flags, and audit")
+	fmt.Println("logs are NOT touched.")
 
 	if !*yes {
 		fmt.Print("\nType \"yes\" to proceed: ")
@@ -95,9 +87,24 @@ func main() {
 		}
 	}
 
+	// Starts after the answer: large collections take minutes to delete
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+
 	before := snapshotCounts(ctx, db)
 	fmt.Printf("\nbefore: %+v\n", before)
 
+	// Discard block-hash history alongside the checkpoint for the rescan
+	resetCheckpoint := func() {
+		if _, err := db.Collection("indexer_checkpoints").DeleteMany(ctx, bson.M{"chainId": cfg.ChainID, "address": indexer.CheckpointAddress}); err != nil {
+			log.Fatalf("reindex: resetting indexer checkpoint: %v", err)
+		}
+		if _, err := db.Collection("indexer_block_hashes").DeleteMany(ctx, bson.M{"chainId": cfg.ChainID}); err != nil {
+			log.Fatalf("reindex: resetting indexer block hash history: %v", err)
+		}
+	}
+	// First, so that an interrupted run still leads to a full rescan
+	resetCheckpoint()
 	for role, addr := range addresses {
 		if addr == "" {
 			continue
@@ -107,13 +114,6 @@ func main() {
 			log.Fatalf("reindex: dropping chain_events for %s (%s): %v", role, addr, err)
 		}
 		fmt.Printf("dropped %d chain_events for %s (%s)\n", n, role, addr)
-	}
-	if _, err := db.Collection("indexer_checkpoints").DeleteMany(ctx, bson.M{"chainId": cfg.ChainID, "address": indexer.CheckpointAddress}); err != nil {
-		log.Fatalf("reindex: resetting indexer checkpoint: %v", err)
-	}
-	// Discard block-hash history alongside the checkpoint for the rescan
-	if _, err := db.Collection("indexer_block_hashes").DeleteMany(ctx, bson.M{"chainId": cfg.ChainID}); err != nil {
-		log.Fatalf("reindex: resetting indexer block hash history: %v", err)
 	}
 	if err := repos.Purchases.DeleteAll(ctx); err != nil {
 		log.Fatalf("reindex: dropping purchases: %v", err)
@@ -131,9 +131,29 @@ func main() {
 		}
 	}
 
-	fmt.Println("\nDone. Read models are empty; they will repopulate as the running platform")
-	fmt.Println("server's background reconcile loops (5-15s tickers) re-scan the chain from")
-	fmt.Println("the configured start block. Use server/ops/reindex_rehearsal.sh to wait for and verify that.")
+	// Again, because a platform left running has saved a new checkpoint past the deleted events
+	resetCheckpoint()
+
+	fmt.Println("\nDone. Read models are empty. Start the platform server: it re-scans the chain from")
+	fmt.Println("the configured start block and rebuilds them.")
+}
+
+// rescanned returns the addresses whose events the platform reads again. Events of the factory
+// and of replaced strategies stay: the platform scans only the current strategy.
+func rescanned(p *models.Project) map[string]string {
+	strategy := p.Addresses.Strategy
+	if p.Security != nil && p.Security.Strategy != "" {
+		strategy = p.Security.Strategy
+	}
+	return map[string]string{
+		"token":             p.Addresses.Token,
+		"compliance":        p.Addresses.Compliance,
+		"supplyController":  p.Addresses.SupplyController,
+		"vault":             p.Addresses.Vault,
+		"redemptionEscrow":  p.Addresses.RedemptionEscrow,
+		"strategy":          strategy,
+		"incomeDistributor": p.Addresses.IncomeDistributor,
+	}
 }
 
 // snapshotCounts reads current collection counts, using -1 on errors; the external

@@ -11,8 +11,8 @@ type KYCApplyStatus string
 const (
 	// KYCApplyClaiming is ProcessDecision's initial persisted state, recoverable after
 	// interrupted claim finalization. ListPending includes it; finalizeClaim selects
-	// Accepted/Recorded for claim holders or Superseded for losers, preserving decisions
-	// such as Blocked through crashes.
+	// Accepted for claim holders, Superseded for losers or Recorded for Pending, preserving
+	// decisions such as Blocked through crashes.
 	KYCApplyClaiming KYCApplyStatus = "Claiming"
 	// KYCApplyAccepted waits for reconciler submission. TxFailed or TxReorged, including a
 	// post-confirmation reorg, can return an event here.

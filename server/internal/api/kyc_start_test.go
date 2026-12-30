@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -202,5 +203,20 @@ func TestStartKYC_Unsupported_Is501(t *testing.T) {
 	w = doJSON(t, env.router, http.MethodPost, startKYCPath, nil, walletSession(t, env, addr("0xB0B0")))
 	if w.Code != http.StatusNotImplemented {
 		t.Fatalf("no provider: status = %d, want 501, body=%s", w.Code, w.Body.String())
+	}
+}
+
+func TestStartKYC_LimitsStartsPerIP(t *testing.T) {
+	env := setupTestApp(t)
+	stub := newKYCProviderStub(t, http.StatusOK, map[string]string{"/resources/accessTokens": `{"token":"sumsub-sdk-token"}`})
+	env.app.KYC = sumsubAt(t, stub.srv.URL)
+
+	last := 0
+	for i := 0; i <= kycStartBurst; i++ {
+		// A new wallet every time must not help
+		last = doJSON(t, env.router, http.MethodPost, startKYCPath, nil, walletSession(t, env, addr(fmt.Sprintf("0xB0%02d", i)))).Code
+	}
+	if last != http.StatusTooManyRequests || len(stub.paths()) != kycStartBurst {
+		t.Errorf("last status %d after %d provider calls, want 429 after %d", last, len(stub.paths()), kycStartBurst)
 	}
 }

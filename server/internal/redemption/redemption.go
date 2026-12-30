@@ -7,6 +7,8 @@ package redemption
 import (
 	"context"
 	"fmt"
+	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 
@@ -24,6 +26,20 @@ type Service struct {
 	repo           repository.RedemptionRequestRepository
 	registry       bindings.ComplianceRegistry
 	complianceAddr common.Address
+
+	allowedMu sync.Mutex
+	allowed   map[common.Address]allowedResult
+}
+
+// The public request list reads isAllowed for every row, so results are reused for a moment
+const (
+	allowedTTL     = 5 * time.Second
+	maxAllowedRows = 10_000
+)
+
+type allowedResult struct {
+	allowed bool
+	readAt  time.Time
 }
 
 // New constructs a Service; zero complianceAddr makes IsBeneficiaryAllowed return false
@@ -36,15 +52,22 @@ func New(client blockchain.Client, escrowAddr common.Address, repo repository.Re
 		repo:           repo,
 		registry:       bindings.NewComplianceRegistry(),
 		complianceAddr: complianceAddr,
+		allowed:        map[common.Address]allowedResult{},
 	}
 }
 
-// IsBeneficiaryAllowed reads live ComplianceRegistry.isAllowed(address) for api
-// Schemas.Redemption.beneficiaryAllowed, not eligibility at request time. Funding
+// IsBeneficiaryAllowed reads ComplianceRegistry.isAllowed(address), at most allowedTTL old,
+// for api Schemas.Redemption.beneficiaryAllowed, not eligibility at request time. Funding
 // independently rechecks eligibility on execution.
 func (s *Service) IsBeneficiaryAllowed(ctx context.Context, address common.Address) (bool, error) {
 	if s.complianceAddr == (common.Address{}) {
 		return false, nil
+	}
+	s.allowedMu.Lock()
+	known, ok := s.allowed[address]
+	s.allowedMu.Unlock()
+	if ok && time.Since(known.readAt) < allowedTTL {
+		return known.allowed, nil
 	}
 	data, err := s.registry.PackIsAllowed(address)
 	if err != nil {
@@ -54,7 +77,17 @@ func (s *Service) IsBeneficiaryAllowed(ctx context.Context, address common.Addre
 	if err != nil {
 		return false, fmt.Errorf("redemption: ComplianceRegistry.isAllowed: %w", err)
 	}
-	return s.registry.UnpackIsAllowed(out)
+	allowed, err := s.registry.UnpackIsAllowed(out)
+	if err != nil {
+		return false, err
+	}
+	s.allowedMu.Lock()
+	defer s.allowedMu.Unlock()
+	if len(s.allowed) >= maxAllowedRows {
+		clear(s.allowed)
+	}
+	s.allowed[address] = allowedResult{allowed: allowed, readAt: time.Now()}
+	return allowed, nil
 }
 
 // List returns all requests matching status (empty means all); API pagination uses

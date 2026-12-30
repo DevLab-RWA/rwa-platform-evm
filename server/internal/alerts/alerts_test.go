@@ -1,6 +1,7 @@
 package alerts
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -148,5 +149,31 @@ func TestEvaluateScheduledAuditorChange(t *testing.T) {
 	// a matured change stays acceptable, so it keeps alerting
 	if got := EvaluateScheduledAuditorChange(p, now.Add(30*24*time.Hour)); len(got) != 1 {
 		t.Errorf("matured change: got %d alerts, want 1", len(got))
+	}
+}
+
+func TestEvaluateBlockedTransactions(t *testing.T) {
+	now := time.Now().UTC()
+	got := EvaluateBlockedTransactions([]*models.Transaction{
+		{ID: "stuck", Status: models.TxNeedsIntervention, UpdatedAt: now.Add(-time.Hour)},
+		{ID: "pending", Status: models.TxPending, UpdatedAt: now.Add(-time.Hour)},
+	}, now)
+	if len(got) != 1 || got[0].TxID != "stuck" || got[0].Kind != "transaction_blocked" || got[0].Age != time.Hour {
+		t.Errorf("alerts = %+v, want one for the stuck transaction", got)
+	}
+}
+
+func TestEvaluateWaitingDecisions(t *testing.T) {
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	event := func(address string, status models.KYCApplyStatus, age time.Duration) *models.KYCEvent {
+		return &models.KYCEvent{Address: address, Outcome: "Allowed", ApplyStatus: status, ReceivedAt: now.Add(-age)}
+	}
+	got := EvaluateWaitingDecisions([]*models.KYCEvent{
+		event("0xWAITING", models.KYCApplyAccepted, time.Hour),
+		event("0xFRESH", models.KYCApplyAccepted, time.Minute),
+		event("0xSENT", models.KYCApplyApplying, time.Hour),
+	}, KYCDecisionSLA, now)
+	if len(got) != 1 || got[0].Kind != "kyc_decision_waiting" || got[0].Age != time.Hour || !strings.Contains(got[0].Message, "0xWAITING") {
+		t.Fatalf("alerts = %+v, want one for 0xWAITING", got)
 	}
 }

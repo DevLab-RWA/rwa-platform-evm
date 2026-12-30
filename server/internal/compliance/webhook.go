@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -196,8 +197,8 @@ func (s *WebhookService) ProcessDecision(ctx context.Context, rawForHash []byte,
 		return WebhookPayload{}, err
 	}
 
-	// Finalize by (occurredAt, eventKey): the claim holder becomes Accepted or Recorded;
-	// losers become Superseded. Failure leaves Claiming for reconciliation.
+	// Finalize decisions by (occurredAt, eventKey): the claim holder becomes Accepted, losers
+	// Superseded. Failure leaves Claiming for reconciliation.
 	holds, err := finalizeClaim(ctx, s.events, event)
 	if err != nil {
 		return WebhookPayload{}, err
@@ -214,12 +215,16 @@ func (s *WebhookService) ProcessDecision(ctx context.Context, rawForHash []byte,
 	return wp, nil
 }
 
-// finalizeClaim resolves stored Claiming events with a per-address compare-and-set.
-// Holders become Accepted for Allowed/Blocked or Recorded for Pending; losers become
-// Superseded. CurrentClaimEventKey recognizes a prior successful claim after
+// finalizeClaim resolves stored Claiming events. Pending carries no decision, so it is
+// Recorded and never takes the claim from one. Allowed/Blocked go through a per-address
+// compare-and-set: the holder becomes Accepted, losers Superseded. CurrentClaimEventKey recognizes a prior successful claim after
 // interrupted finalization, allowing ProcessDecision or the reconciler to repeat
-// recovery. It returns whether this event holds the claim.
+// recovery. It returns false for a superseded event.
 func finalizeClaim(ctx context.Context, events repository.KYCEventRepository, e *models.KYCEvent) (bool, error) {
+	if e.Outcome == "Pending" {
+		e.ApplyStatus = models.KYCApplyRecorded
+		return true, events.Update(ctx, e)
+	}
 	eventKey := kycEventIDKey(e.Provider, e.EventID)
 	won, err := events.ClaimLatestForAddress(ctx, e.Address, e.OccurredAt, eventKey)
 	if err != nil {
@@ -234,11 +239,7 @@ func finalizeClaim(ctx context.Context, events repository.KYCEventRepository, e 
 		holds = err == nil && currentKey == eventKey
 	}
 	if holds {
-		if e.Outcome == "Pending" {
-			e.ApplyStatus = models.KYCApplyRecorded
-		} else {
-			e.ApplyStatus = models.KYCApplyAccepted
-		}
+		e.ApplyStatus = models.KYCApplyAccepted
 	} else {
 		e.ApplyStatus = models.KYCApplySuperseded
 	}
@@ -246,6 +247,26 @@ func finalizeClaim(ctx context.Context, events repository.KYCEventRepository, e 
 		return holds, err
 	}
 	return holds, nil
+}
+
+// ApprovalInFlight reports whether an Allowed decision for address waits for its transaction
+func (s *WebhookService) ApprovalInFlight(ctx context.Context, address string) (bool, error) {
+	pending, err := s.events.ListPending(ctx)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(pending, func(e *models.KYCEvent) bool {
+		return e.Outcome == "Allowed" && strings.EqualFold(e.Address, address)
+	}), nil
+}
+
+// DecidedAfter reports whether address has a decision newer than at
+func (s *WebhookService) DecidedAfter(ctx context.Context, address string, at time.Time) (bool, error) {
+	decided, err := s.events.CurrentClaimTime(ctx, address)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && decided.After(at), err
 }
 
 // kycEventIDKey breaks occurredAt ties in ClaimLatestForAddress. Its encoding must

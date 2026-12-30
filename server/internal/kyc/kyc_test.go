@@ -196,15 +196,40 @@ func TestSumsubWebhookAcceptsCreatedAtFallback(t *testing.T) {
 	}
 }
 
-// Without correlation ID or timestamp, distinct applicant reviews would share an event key
+// Without a timestamp, distinct applicant reviews would share an event key
 func TestSumsubEventIDRefusesToCollide(t *testing.T) {
-	if _, err := sumsubEventID(sumsubWebhook{ApplicantID: "a1", Type: "applicantReviewed"}); !errors.Is(err, ErrMissingTimestamp) {
-		t.Fatalf("err = %v, want ErrMissingTimestamp", err)
+	for _, correlation := range []string{"", "corr-1"} {
+		if _, err := sumsubEventID(sumsubWebhook{ApplicantID: "a1", Type: "applicantReviewed", CorrelationID: correlation}); !errors.Is(err, ErrMissingTimestamp) {
+			t.Fatalf("err = %v, want ErrMissingTimestamp", err)
+		}
 	}
-	// Correlation ID provides the event identity without the composite fallback
-	id, err := sumsubEventID(sumsubWebhook{ApplicantID: "a1", Type: "applicantReviewed", CorrelationID: "corr-1"})
-	if err != nil || id != "corr-1" {
-		t.Fatalf("sumsubEventID(correlationId) = %q, %v; want \"corr-1\", nil", id, err)
+}
+
+// Events of one operation share a correlationId; the same event sent twice keeps its ID
+func TestSumsubEventIDSeparatesEventsOfOneOperation(t *testing.T) {
+	base := sumsubWebhook{ApplicantID: "a1", Type: "applicantReviewed", ReviewStatus: "completed", CorrelationID: "corr-1", CreatedAtMs: "1700000000000"}
+	edits := []func(*sumsubWebhook){
+		func(*sumsubWebhook) {},
+		func(w *sumsubWebhook) { w.Type = "applicantWorkflowCompleted" },
+		func(w *sumsubWebhook) { w.ReviewStatus = "pending" },
+		func(w *sumsubWebhook) { w.CreatedAtMs = "1700000000005" },
+		func(w *sumsubWebhook) { w.CorrelationID = "corr-2" },
+	}
+	seen := map[string]int{}
+	for i, edit := range edits {
+		w := base
+		edit(&w)
+		id, err := sumsubEventID(w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, _ := sumsubEventID(w); again != id {
+			t.Errorf("case %d: %q, then %q", i, id, again)
+		}
+		if other, taken := seen[id]; taken {
+			t.Errorf("cases %d and %d share %q", other, i, id)
+		}
+		seen[id] = i
 	}
 }
 
