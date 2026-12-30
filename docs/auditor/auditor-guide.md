@@ -30,9 +30,9 @@ paused. These checks cannot detect a false asset record.
 
 - Sign on a machine that never connects to a network. Signing makes no network requests;
   the machine's air gap enforces isolation.
-- Check the binary's checksum before each use, especially after updates. Agree with the
-  operator on the build process and a trusted channel for checksums. The repository has no
-  binary release, checksum or signing workflow; `make signer` builds `signer/bin/signer` locally.
+- Take the binary from the [rwa-signer releases](https://github.com/DevLab-RWA/rwa-signer/releases) and
+  [check it](https://github.com/DevLab-RWA/rwa-signer#checking-a-release) before you move it to the offline
+  machine. Compare its checksum again before each use, especially after updates.
 - Check and use a dedicated medium, such as a USB drive, to transfer `.rwa` packages and
   results. ZIP parsing rejects traversal, symlinks, duplicate names and excessive size or
   decompression, but incoming files still need careful handling.
@@ -94,8 +94,16 @@ and CI; keep them out of real signing sessions. The policy checks still run with
 
 Failures return a non-zero exit status and an error. Validation, declined confirmation and key
 mismatch prevent the result from being written. A mismatch is detected after signing, so the
-audit log can still contain the unlock and signature (§5). If writing the output fails, a
-partial file may remain; treat it as unusable.
+audit log can still contain the unlock and signature (§5). A failed write leaves no file.
+
+The signer never replaces a file. If `signed-result.json` from an earlier package is in the same
+folder, move it away or choose another path with `--out`.
+
+Check the result before you hand it over; this needs no key:
+
+```
+signer verify <package.rwa> <signed-result.json> --policy <path-to-policy.json>
+```
 
 ## 4. What to check by hand
 
@@ -152,7 +160,8 @@ Every unlock checks KDF parameters before running key derivation. Weak or excess
 are rejected in both native and Ethereum V3 keystores, including V3 files made with geth's
 "light" scrypt profile. To retain such a key, decrypt it offline with its original tool and
 import it here. `signer keystore create` makes a different key, which requires an auditor change.
-The [signer README](../../signer/README.md#keys-and-secrets) lists the exact limits.
+The [signer reference](https://github.com/DevLab-RWA/rwa-signer/blob/main/docs/reference.md#keys-and-secrets) lists the
+exact limits.
 
 After three consecutive failed unlocks, the fourth starts a five-second lockout. Further
 failures double it, up to one hour. The counter is stored in `<keystore>.throttle.json` and
@@ -210,7 +219,8 @@ are permissionless once the signature and other checks pass. Safe owners produce
 For a Safe v1.3.0 or later with `CompatibilityFallbackHandler`, owners review the package on
 their own offline machines and sign shares. At least the configured threshold of owners must
 contribute to the final result. A threshold of 1 permits one owner to authorize alone. The
-[signer README](../../signer/README.md#safe-multisig-auditor) explains the signature format.
+[signer reference](https://github.com/DevLab-RWA/rwa-signer/blob/main/docs/reference.md#safe-multisig-auditor) explains
+the signature format.
 
 1. Maintain a policy naming the Safe as `auditor`, with its current owners and threshold obtained
    from independently verified on-chain state:

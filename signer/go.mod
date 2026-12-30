@@ -1,3 +1,4 @@
+// Deprecated: use github.com/devlab-rwa/rwa-signer, which gets the fixes.
 module github.com/devlab-rwa/rwa-platform-evm/signer
 
 go 1.26.12

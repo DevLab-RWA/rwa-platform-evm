@@ -1,5 +1,7 @@
 # signer: air-gapped EIP-712 auditor signer
 
+> This copy gets no more fixes. Use [rwa-signer](https://github.com/DevLab-RWA/rwa-signer).
+
 `signer` reviews `.rwa` packages offline and creates `signed-result.json` authorizing one mint
 or burn on `SupplyController`. Safe owners sign individual shares; `signer combine` assembles
 the result. Signing makes no network requests.

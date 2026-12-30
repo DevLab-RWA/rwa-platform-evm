@@ -108,10 +108,13 @@ Install subrepo dependencies with `make bootstrap`.
 ### Install the command-line tools
 
 ```bash
-go install github.com/devlab-rwa/rwa-platform-evm/signer/cmd/signer@latest
+go install github.com/devlab-rwa/rwa-signer/cmd/signer@latest
 go install github.com/devlab-rwa/rwa-platform-evm/server/cmd/keeper@latest
 go install github.com/devlab-rwa/rwa-platform-evm/server/cmd/opsctl@latest
 ```
+
+The auditor's offline signer is now a separate program,
+[rwa-signer](https://github.com/DevLab-RWA/rwa-signer). The older copy in `signer/` gets no more fixes.
 
 Build `platform` from a checkout with `make platform`. The admin console is embedded at build
 time and is not committed, so `go install` would produce a server without it.
