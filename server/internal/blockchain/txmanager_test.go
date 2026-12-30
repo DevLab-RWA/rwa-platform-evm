@@ -1531,6 +1531,50 @@ func TestTxManagerFollowsReorgFromReplacementToOriginal(t *testing.T) {
 	requireStatuses(t, txRepo, "after the reorg", map[string]models.TxStatus{original.ID: models.TxConfirmed, replacement.ID: models.TxFailed})
 }
 
+// A mined original frees the signer at once, also from a replacement that ran out of fee bumps
+func TestTxManagerMinedOriginalEndsIntervention(t *testing.T) {
+	ctx := context.Background()
+	client, txRepo, mgr, from, original, replacement := replacedPair(t)
+	replacement.Status = models.TxNeedsIntervention
+	if err := txRepo.Update(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	client.SetMinedNonce(from, original.Nonce+1)
+	client.BlockNum = 100
+	client.SetReceipt(common.HexToHash(original.TxHash), &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(100)})
+	if err := mgr.RefreshStatuses(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	requireStatuses(t, txRepo, "original mined", map[string]models.TxStatus{original.ID: models.TxMined, replacement.ID: models.TxPending})
+}
+
+// A reorged original that was sent again has another nonce, so the old replacement says
+// nothing about it
+func TestTxManagerKeepsOriginalSentAgain(t *testing.T) {
+	ctx := context.Background()
+	client, txRepo, mgr, from, original, replacement := replacedPair(t)
+	original, err := txRepo.Get(ctx, original.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original.Status, original.ReplacedBy, original.Nonce = models.TxPending, "", original.Nonce+1
+	if err := txRepo.Update(ctx, original); err != nil {
+		t.Fatal(err)
+	}
+	if err := mgr.RefreshStatuses(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	requireStatuses(t, txRepo, "both pending", map[string]models.TxStatus{original.ID: models.TxPending, replacement.ID: models.TxPending})
+
+	client.SetMinedNonce(from, original.Nonce+1)
+	client.SetReceipt(common.HexToHash(original.TxHash), &types.Receipt{Status: types.ReceiptStatusSuccessful, BlockNumber: big.NewInt(100)})
+	client.BlockNum = 200
+	if err := mgr.RefreshStatuses(ctx, 12); err != nil {
+		t.Fatal(err)
+	}
+	requireStatuses(t, txRepo, "original mined", map[string]models.TxStatus{original.ID: models.TxConfirmed, replacement.ID: models.TxNonceConsumedExternally})
+}
+
 // A node that lags with receipts must not hide a mined original for good
 func TestTxManagerFindsOriginalAfterLaggingReceipts(t *testing.T) {
 	ctx := context.Background()

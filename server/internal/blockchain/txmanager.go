@@ -749,6 +749,9 @@ func (m *txManager) restoreMinedOriginal(ctx context.Context, tx *models.Transac
 		} else if err != nil {
 			return false, err
 		}
+		if original.Nonce != tx.Nonce {
+			return false, nil // sent again after a reorg
+		}
 		receipt, err := m.client.TransactionReceipt(ctx, common.HexToHash(original.TxHash))
 		if errors.Is(err, ethereum.NotFound) {
 			replacements = append(replacements, original)
@@ -765,6 +768,12 @@ func (m *txManager) restoreMinedOriginal(ctx context.Context, tx *models.Transac
 			return false, err
 		}
 		if !isMined(original) || currentBlock < original.BlockNumber+confirmations {
+			if tx.Status == models.TxNeedsIntervention || tx.Status == models.TxNonceConsumedExternally {
+				// Nothing is left to resolve, so stop blocking the signer
+				tx.Status = models.TxPending
+				tx.UpdatedAt = time.Now().UTC()
+				return true, m.txs.Update(ctx, tx)
+			}
 			return true, nil
 		}
 		for _, r := range replacements {
@@ -919,6 +928,9 @@ func (m *txManager) reconcileReplacements(ctx context.Context) error {
 		}
 		if isMined(original) && !isMined(tx) {
 			continue // the original won the nonce, see restoreMinedOriginal
+		}
+		if original.Nonce != tx.Nonce {
+			continue // sent again after a reorg
 		}
 		original.Status = models.TxReplaced
 		original.ReplacedBy = tx.ID

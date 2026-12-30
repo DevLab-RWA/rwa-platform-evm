@@ -320,8 +320,8 @@ paths:
       operationId: downloadPackage
       description: >
         Builds a Pending record's package with the current auditor, first publishing its metadata to IPFS
-        if creation could not; 503 ipfs_unavailable means that failed again. Signed and Minted records keep
-        the auditor they were packaged for.
+        if creation could not; 503 ipfs_unavailable means that failed again (an IPFS node without a backup
+        only logs it). Signed and Minted records keep the auditor they were packaged for.
       x-required-role: admin
       parameters: [ { name: recordId, in: path, required: true, schema: { type: string } } ]
       responses:

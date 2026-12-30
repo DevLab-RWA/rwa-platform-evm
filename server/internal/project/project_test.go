@@ -1348,8 +1348,20 @@ func TestAcceptChanges(t *testing.T) {
 		f.setPurchasePrice(t, 123456789)
 		f.setView(t, bindings.NewVault().ABI, "quoteToken", common.HexToAddress("0xBAD"))
 		fail(t, f)
-		p, _, err := f.svc.AcceptChanges(ctx, f.profileRepo, true)
+		stored, _ := f.svc.GetProject(ctx)
+		stored.VerificationNote = "stored reason"
+		if err := f.projectRepo.Upsert(ctx, stored); err != nil {
+			t.Fatal(err)
+		}
+		p, _, err := f.svc.AcceptChanges(ctx, f.profileRepo, false)
 		if err != nil {
+			t.Fatal(err)
+		}
+		requireFailed(t, p, "vault.quoteToken")
+		if after, _ := f.svc.GetProject(ctx); after.VerificationNote != "stored reason" {
+			t.Errorf("listing changed the stored reason to %q", after.VerificationNote)
+		}
+		if p, _, err = f.svc.AcceptChanges(ctx, f.profileRepo, true); err != nil {
 			t.Fatal(err)
 		}
 		requireFailed(t, p, "vault.quoteToken")

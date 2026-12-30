@@ -371,6 +371,10 @@ func (s *Service) verifyDeployment(ctx context.Context, txHash common.Hash, prof
 		p.CreatedAt = existing.CreatedAt
 	}
 	fail := func(reason string) (*models.Project, []string, error) {
+		if !apply {
+			p.Status, p.VerificationNote = models.ProjectStatusFailed, reason
+			return p, nil, nil
+		}
 		// An operator can accept the changes while this pass runs
 		if now, err := s.repo.Get(ctx); err == nil && now.Status == models.ProjectStatusActive &&
 			strings.EqualFold(now.DeployTxHash, p.DeployTxHash) && strings.EqualFold(now.Addresses.Token, p.Addresses.Token) {
